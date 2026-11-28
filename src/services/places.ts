@@ -124,7 +124,7 @@ export function getCitySuggestions(
   return getPlaceSuggestions(input, sessionToken, signal, true);
 }
 
-export async function getPincodeForCoordinates(
+export async function getAddressForCoordinates(
   latitude: number,
   longitude: number,
 ) {
@@ -138,15 +138,38 @@ export async function getPincodeForCoordinates(
   const payload = await parseGoogleResponse<{
     status: string;
     results?: Array<{
+      formatted_address?: string;
       address_components?: Array<{ long_name?: string; types?: string[] }>;
     }>;
   }>(response);
   if (payload.status !== 'OK') {
     throw new Error('Unable to resolve the location PIN code.');
   }
-  return payload.results
+  const pincode = payload.results
     ?.flatMap(result => result.address_components ?? [])
     .find(component => component.types?.includes('postal_code'))?.long_name;
+  const components =
+    payload.results?.flatMap(result => result.address_components ?? []) ?? [];
+  const name = [
+    'sublocality_level_1',
+    'locality',
+    'postal_town',
+    'administrative_area_level_3',
+  ]
+    .map(
+      type =>
+        components.find(component => component.types?.includes(type))
+          ?.long_name,
+    )
+    .find(Boolean);
+  return { pincode, name, address: payload.results?.[0]?.formatted_address };
+}
+
+export async function getPincodeForCoordinates(
+  latitude: number,
+  longitude: number,
+) {
+  return (await getAddressForCoordinates(latitude, longitude)).pincode;
 }
 
 export async function getPlaceDetails(

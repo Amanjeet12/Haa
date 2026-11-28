@@ -1,28 +1,33 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
-import Clock3 from 'lucide-react-native/icons/clock-3';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Search from 'lucide-react-native/icons/search';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText } from '../components';
 import {
   createPlacesSessionToken,
   getPlaceSuggestions,
+  getPlaceDetails,
   PlaceSuggestion,
+  SelectedPlace,
 } from '../services/places';
-import { useAppDispatch, useAppSelector } from '../store';
-import { setSelectedZone } from '../store/zonesSlice';
+import { useAppDispatch } from '../store';
+import { selectLocation } from '../services/selectedLocation';
+
 import { useAppTheme } from '../theme';
 import { HomeStackParamList } from '../types/navigation';
 
@@ -31,22 +36,19 @@ type Props = NativeStackScreenProps<HomeStackParamList, 'CitySearch'>;
 export function CitySearchScreen({ navigation }: Props) {
   const { theme } = useAppTheme();
   const dispatch = useAppDispatch();
-  const zones = useAppSelector(state => state.zones.items);
+  const [selecting, setSelecting] = useState(false);
   const sessionToken = useRef(createPlacesSessionToken());
+  const mapRef = useRef<MapView>(null);
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const matchingZones = useMemo(() => {
-    const value = query.trim().toLowerCase();
-    return value
-      ? zones.filter(zone => zone.zone_name.toLowerCase().includes(value))
-      : zones;
-  }, [query, zones]);
-
+  const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(
+    null,
+  );
   useEffect(() => {
     const value = query.trim();
-    if (value.length < 3) {
+    if (selectedPlace || value.length < 3) {
       setSuggestions([]);
       setSearching(false);
       return;
@@ -75,7 +77,20 @@ export function CitySearchScreen({ navigation }: Props) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, selectedPlace]);
+
+  useEffect(() => {
+    if (selectedPlace)
+      mapRef.current?.animateToRegion(
+        {
+          latitude: selectedPlace.latitude,
+          longitude: selectedPlace.longitude,
+          latitudeDelta: 0.025,
+          longitudeDelta: 0.025,
+        },
+        500,
+      );
+  }, [selectedPlace]);
 
   return (
     <SafeAreaView
@@ -112,6 +127,7 @@ export function CitySearchScreen({ navigation }: Props) {
           value={query}
           onChangeText={value => {
             setQuery(value);
+            setSelectedPlace(null);
             setMessage(null);
           }}
           placeholder="Search city, area, landmark or address"
@@ -128,128 +144,178 @@ export function CitySearchScreen({ navigation }: Props) {
           <ActivityIndicator color={theme.colors.primary} size="small" />
         )}
       </View>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-      >
-        {matchingZones.length > 0 && (
-          <AppText
-            color={theme.colors.textMuted}
-            style={styles.sectionLabel}
-            weight="700"
-          >
-            SERVICEABLE AREA
-          </AppText>
-        )}
-        {matchingZones.map(zone => (
-          <Pressable
-            key={zone.zone_id}
-            onPress={() => {
-              dispatch(setSelectedZone(zone));
-              navigation.goBack();
-            }}
-            style={[styles.row, { borderBottomColor: theme.colors.border }]}
-          >
-            <View
-              style={[
-                styles.pin,
-                { backgroundColor: theme.colors.primarySoft },
-              ]}
-            >
-              <MapPin color={theme.colors.primary} size={17} />
-            </View>
-            <View style={styles.copy}>
-              <AppText style={styles.name} weight="700">
-                {zone.zone_name}
-              </AppText>
-              <View style={styles.status}>
-                <Clock3 color="#078A73" size={11} />
-                <AppText color="#078A73" style={styles.statusText} weight="600">
-                  {zone.has_zone_based_quick_delivery_vendor
-                    ? 'Quick Commerce and Global Store available'
-                    : 'Global Store available'}
-                </AppText>
-              </View>
-            </View>
-            <ChevronRight color={theme.colors.textMuted} size={18} />
-          </Pressable>
-        ))}
-        {query.trim().length >= 3 && (
-          <AppText
-            color={theme.colors.textMuted}
-            style={styles.sectionLabel}
-            weight="700"
-          >
-            SEARCH RESULTS
-          </AppText>
-        )}
-        {suggestions
-          .filter(
-            item =>
-              !zones.some(
-                zone =>
-                  zone.zone_name.toLowerCase() ===
-                  item.primaryText.toLowerCase(),
-              ),
-          )
-          .map(item => (
-            <Pressable
-              key={item.placeId}
-              disabled
-              accessibilityState={{ disabled: true }}
-              style={[styles.row, { borderBottomColor: theme.colors.border }]}
-            >
-              <View
-                style={[
-                  styles.pin,
-                  { backgroundColor: theme.colors.surfaceMuted },
-                ]}
-              >
-                <MapPin color={theme.colors.textMuted} size={17} />
-              </View>
-              <View style={styles.copy}>
-                <AppText style={styles.name} weight="700">
-                  {item.primaryText}
-                </AppText>
-                <AppText
-                  color={theme.colors.textMuted}
-                  style={styles.secondary}
-                  numberOfLines={1}
-                >
-                  {item.secondaryText}
-                </AppText>
-                <View style={styles.status}>
-                  <Clock3 color={theme.colors.textMuted} size={11} />
-                  <AppText
-                    color={theme.colors.textMuted}
-                    style={styles.statusText}
-                    weight="600"
-                  >
-                    Global Store closed for now
-                  </AppText>
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        {message && (
+      <View style={styles.preview}>
+        <MapView
+          ref={mapRef}
+          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+          initialRegion={{
+            latitude: 28.6139,
+            longitude: 77.209,
+            latitudeDelta: 0.15,
+            longitudeDelta: 0.15,
+          }}
+          style={styles.map}
+        >
+          {selectedPlace ? (
+            <Marker
+              coordinate={{
+                latitude: selectedPlace.latitude,
+                longitude: selectedPlace.longitude,
+              }}
+              title={selectedPlace.label}
+              description={selectedPlace.address}
+              pinColor={theme.colors.primary}
+            />
+          ) : null}
+        </MapView>
+        {suggestions.length || (!selectedPlace && message) ? (
           <View
             style={[
-              styles.message,
-              { backgroundColor: theme.colors.primarySoft },
+              styles.dropdown,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
             ]}
           >
-            <MapPin color={theme.colors.primary} size={22} />
-            <AppText
-              color={theme.colors.primary}
-              style={styles.messageText}
-              weight="700"
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.content}
             >
-              {message}
-            </AppText>
+              {suggestions.length > 0 && (
+                <AppText
+                  color={theme.colors.textMuted}
+                  style={styles.sectionLabel}
+                  weight="700"
+                >
+                  SEARCH RESULTS
+                </AppText>
+              )}
+              {suggestions.map(item => (
+                <Pressable
+                  key={item.placeId}
+                  disabled={selecting}
+                  onPress={async () => {
+                    setSelecting(true);
+                    setMessage(null);
+                    try {
+                      const place = await getPlaceDetails(
+                        item.placeId,
+                        sessionToken.current,
+                      );
+                      Keyboard.dismiss();
+                      setSuggestions([]);
+                      setQuery(item.fullText);
+                      setSelectedPlace(place);
+                      sessionToken.current = createPlacesSessionToken();
+                    } catch {
+                      setMessage(
+                        'Could not select this location. Please try again.',
+                      );
+                    } finally {
+                      setSelecting(false);
+                    }
+                  }}
+                  style={[
+                    styles.row,
+                    { borderBottomColor: theme.colors.border },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.pin,
+                      { backgroundColor: theme.colors.primarySoft },
+                    ]}
+                  >
+                    <MapPin color={theme.colors.primary} size={17} />
+                  </View>
+                  <View style={styles.copy}>
+                    <AppText style={styles.name} weight="700">
+                      {item.primaryText}
+                    </AppText>
+                    <AppText
+                      color={theme.colors.textMuted}
+                      style={styles.secondary}
+                    >
+                      {item.secondaryText}
+                    </AppText>
+                  </View>
+                  {selecting ? (
+                    <ActivityIndicator color={theme.colors.primary} />
+                  ) : (
+                    <ChevronRight color={theme.colors.textMuted} size={18} />
+                  )}
+                </Pressable>
+              ))}
+              {message && (
+                <View
+                  style={[
+                    styles.message,
+                    { backgroundColor: theme.colors.primarySoft },
+                  ]}
+                >
+                  <MapPin color={theme.colors.primary} size={22} />
+                  <AppText
+                    color={theme.colors.primary}
+                    style={styles.messageText}
+                    weight="700"
+                  >
+                    {message}
+                  </AppText>
+                </View>
+              )}
+            </ScrollView>
           </View>
-        )}
-      </ScrollView>
+        ) : null}
+        {selectedPlace ? (
+          <>
+            <View
+              style={[
+                styles.selectedAddress,
+                { backgroundColor: theme.colors.surface },
+              ]}
+            >
+              <AppText style={styles.name} weight="700">
+                {selectedPlace.label}
+              </AppText>
+              <AppText color={theme.colors.textMuted} style={styles.secondary}>
+                {selectedPlace.address}
+              </AppText>
+              {message ? (
+                <AppText color={theme.colors.danger} style={styles.secondary}>
+                  {message}
+                </AppText>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={selecting}
+              onPress={async () => {
+                setSelecting(true);
+                setMessage(null);
+                try {
+                  await selectLocation(dispatch, selectedPlace);
+                  navigation.goBack();
+                } catch {
+                  setMessage('Could not save this location. Please try again.');
+                } finally {
+                  setSelecting(false);
+                }
+              }}
+              style={[styles.save, { backgroundColor: theme.colors.primary }]}
+            >
+              {selecting ? (
+                <ActivityIndicator color={theme.colors.onPrimary} />
+              ) : (
+                <AppText color={theme.colors.onPrimary} weight="800">
+                  Save location
+                </AppText>
+              )}
+            </Pressable>
+          </>
+        ) : null}
+      </View>
     </SafeAreaView>
   );
 }
@@ -285,7 +351,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
   },
   input: { flex: 1, height: '100%', fontSize: 13 },
-  content: { paddingHorizontal: 16, paddingBottom: 30 },
+  preview: { flex: 1, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 },
+  map: { flex: 1, minHeight: 180, borderRadius: 14, overflow: 'hidden' },
+  selectedAddress: { padding: 14, marginTop: 12, borderRadius: 14 },
+  save: {
+    minHeight: 50,
+    borderRadius: 14,
+    marginTop: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dropdown: {
+    position: 'absolute',
+    top: 12,
+    left: 16,
+    right: 16,
+    maxHeight: 230,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    overflow: 'hidden',
+    zIndex: 2,
+    elevation: 8,
+  },
+  content: { paddingHorizontal: 12, paddingBottom: 4 },
   sectionLabel: {
     marginTop: 14,
     marginBottom: 4,
@@ -294,12 +382,12 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   row: {
-    minHeight: 64,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 10,
+    paddingVertical: 6,
   },
   pin: {
     width: 34,

@@ -20,16 +20,14 @@ import {
   createPlacesSessionToken,
   getPlaceDetails,
   getPlaceSuggestions,
-  getPincodeForCoordinates,
   PlaceSuggestion,
   SelectedPlace,
 } from '../services/places';
 import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
 import { useAppDispatch } from '../store';
-import { fetchZones, setSelectedZone } from '../store/zonesSlice';
-import { storageKeys } from '../config/app';
-import { writeJson } from '../storage/storage';
+
+import { selectLocation } from '../services/selectedLocation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Location'>;
 
@@ -126,64 +124,15 @@ export function LocationScreen({ navigation }: Props) {
     if (selectedPlace) {
       setIsResolvingZone(true);
       setError('');
-      let pincode = selectedPlace.pincode;
       try {
-        pincode =
-          pincode ??
-          (await getPincodeForCoordinates(
-            selectedPlace.latitude,
-            selectedPlace.longitude,
-          ));
-        if (!pincode) throw new Error('PIN code unavailable');
-      } catch {
-        setIsResolvingZone(false);
-        setError(
-          'We could not save the PIN code for this location. Please try another location.',
-        );
-        return;
-      }
-      const result = await dispatch(
-        fetchZones({
-          lat: selectedPlace.latitude,
-          lng: selectedPlace.longitude,
-        }),
-      );
-      setIsResolvingZone(false);
-      if (fetchZones.fulfilled.match(result)) {
-        try {
-          await writeJson(storageKeys.selectedLocation, {
-            ...selectedPlace,
-            pincode,
-          });
-        } catch {
-          setError('We could not save this location. Please try again.');
-          return;
-        }
-        const normalizedPlaceName = selectedPlace.label.trim().toLowerCase();
-        const matchingZone = result.payload.items.find(
-          zone => zone.zone_name.trim().toLowerCase() === normalizedPlaceName,
-        );
-
-        dispatch(
-          setSelectedZone(
-            matchingZone ?? {
-              zone_id: 0,
-              zone_name: selectedPlace.label,
-              createdAt: '',
-              updatedAt: '',
-              has_active_labs: false,
-              has_zone_based_quick_delivery_vendor: false,
-              is_custom_location: true,
-            },
-          ),
-        );
+        await selectLocation(dispatch, selectedPlace);
         navigation.navigate('Login');
-      } else {
+      } catch {
         setError(
-          typeof result.payload === 'string'
-            ? result.payload
-            : 'We could not check service availability. Please try again.',
+          'We could not save this location and its PIN code. Please try again.',
         );
+      } finally {
+        setIsResolvingZone(false);
       }
     } else {
       if (query.trim()) {

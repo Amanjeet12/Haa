@@ -9,4 +9,5 @@ export const storageKeys = {
   authSession: '@haa-health/auth-session',
   selectedZoneId: '@haa-health/selected-zone-id',
   selectedLocation: '@haa-health/selected-location',
+  recentLocations: '@haa-health/recent-locations',
 } as const;

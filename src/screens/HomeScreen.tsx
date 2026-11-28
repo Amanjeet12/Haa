@@ -1,7 +1,6 @@
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
-import Clock3 from 'lucide-react-native/icons/clock-3';
 import Globe from 'lucide-react-native/icons/globe';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Search from 'lucide-react-native/icons/search';
@@ -36,11 +35,17 @@ import {
 import { HomeStackParamList, RootStackParamList } from '../types/navigation';
 import { useAppDispatch, useAppSelector } from '../store';
 import { requestHealthViewLogin } from '../store/authSlice';
-import { fetchZones, setSelectedZone } from '../store/zonesSlice';
+import { fetchZones } from '../store/zonesSlice';
 import { zoneAvailabilityLabel } from '../api/zones';
 import { ApiLab, getLabsByLocation } from '../api/labs';
 import { storageKeys } from '../config/app';
-import { readJson, removeStoredValue } from '../storage/storage';
+import { readJson } from '../storage/storage';
+import {
+  locationName,
+  readRecentLocations,
+  selectLocation,
+} from '../services/selectedLocation';
+import { getCurrentLocation } from '../services/location';
 import { SelectedPlace } from '../services/places';
 import { Blog, getBlogs } from '../api/blogs';
 import { getEcommerceEnabled } from '../api/ecommerceSettings';
@@ -52,13 +57,6 @@ import {
   pendingBookingReviewForDisplay,
   PendingBookingReview,
 } from '../api/bookings';
-
-type ServiceLocation = {
-  id: string;
-  name: string;
-  detail: string;
-  eta: string;
-};
 
 type HomeScreenProps = NativeStackScreenProps<
   HomeStackParamList,
@@ -73,7 +71,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const zones = useAppSelector(state => state.zones.items);
   const selectedZone = useAppSelector(state => state.zones.selected);
   const zonesStatus = useAppSelector(state => state.zones.status);
-  const locationsError = useAppSelector(state => state.zones.error);
+  const [recentLocations, setRecentLocations] = useState<SelectedPlace[]>([]);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationError, setLocationError] = useState('');
   const [locationOpen, setLocationOpen] = useState(false);
   const [ecommerceEnabled, setEcommerceEnabled] = useState<boolean | null>(
     null,
@@ -140,8 +140,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const selectedLocation = serviceLocations.find(
     item => item.id === String(selectedZone?.zone_id),
   );
-  const locationsLoading = zonesStatus === 'loading' || zonesStatus === 'idle';
-  const filteredLocations = serviceLocations;
+
   const quickCommerceAvailable = Boolean(
     selectedZone?.has_zone_based_quick_delivery_vendor,
   );
@@ -155,9 +154,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
       !selectedZone.has_zone_based_quick_delivery_vendor,
   );
   const showGlobalStoreHero = Boolean(selectedZone && !quickCommerceAvailable);
-  const showGlobalStoreCare = Boolean(
-    selectedZone && !labsAvailable,
-  );
+  const showGlobalStoreCare = Boolean(selectedZone && !labsAvailable);
 
   const loadZones = useCallback(() => {
     dispatch(fetchZones());
@@ -276,14 +273,43 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
       ? labCountLabel
       : `${currentLabCount} ${currentLabCount === 1 ? 'lab' : 'labs'} near you`;
 
-  const chooseLocation = (location: ServiceLocation) => {
-    const zone = zones.find(item => String(item.zone_id) === location.id);
-    if (zone && zone.zone_id !== selectedZone?.zone_id) {
-      setLabLocation(null);
-      removeStoredValue(storageKeys.selectedLocation).catch(() => {});
-      dispatch(setSelectedZone(zone));
+  useEffect(() => {
+    if (locationOpen)
+      readRecentLocations()
+        .then(setRecentLocations)
+        .catch(() => setLocationError('Could not load recent locations.'));
+  }, [locationOpen]);
+  const choosePlace = async (place: SelectedPlace) => {
+    setLocationBusy(true);
+    setLocationError('');
+    try {
+      const selected = await selectLocation(dispatch, place);
+      setLabLocation(selected);
+      setLocationOpen(false);
+    } catch {
+      setLocationError('Could not select this location. Please try again.');
+    } finally {
+      setLocationBusy(false);
     }
-    setLocationOpen(false);
+  };
+  const chooseCurrentLocation = async () => {
+    setLocationBusy(true);
+    setLocationError('');
+    try {
+      const position = await getCurrentLocation();
+      await choosePlace({
+        placeId: 'current-location',
+        label: 'Current location',
+        address: 'Your current device location',
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      });
+    } catch {
+      setLocationError(
+        'Could not access your location. Please try again or search for an address.',
+      );
+      setLocationBusy(false);
+    }
   };
 
   return (
@@ -331,7 +357,8 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                 style={styles.addressTitle}
                 weight="800"
               >
-                {selectedLocation?.name ??
+                {(labLocation ? locationName(labLocation) : undefined) ??
+                  selectedLocation?.name ??
                   selectedZone?.zone_name ??
                   'Choose your location'}
               </AppText>
@@ -916,128 +943,107 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                 color={theme.colors.textMuted}
                 style={styles.locationInput}
               >
-                Search city name
+                Search city, area or PIN code
               </AppText>
             </Pressable>
             <ScrollView
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
-              {locationsLoading ? (
-                <View style={styles.locationState}>
-                  <ActivityIndicator color={theme.colors.primary} />
+              <Pressable
+                disabled={locationBusy}
+                onPress={chooseCurrentLocation}
+                style={[
+                  styles.locationOption,
+                  { borderBottomColor: theme.colors.border },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.locationOptionIcon,
+                    { backgroundColor: theme.colors.primarySoft },
+                  ]}
+                >
+                  <MapPin color={theme.colors.primary} size={18} />
+                </View>
+                <View style={styles.locationOptionCopy}>
+                  <AppText style={styles.locationName} weight="700">
+                    Use my current location
+                  </AppText>
                   <AppText
                     color={theme.colors.textMuted}
-                    style={styles.locationStateText}
+                    style={styles.locationDetail}
                   >
-                    Loading available zones…
+                    Detect your location automatically
                   </AppText>
                 </View>
+                {locationBusy ? (
+                  <ActivityIndicator color={theme.colors.primary} />
+                ) : (
+                  <ChevronRight color={theme.colors.textMuted} size={18} />
+                )}
+              </Pressable>
+              {locationError ? (
+                <AppText
+                  color={theme.colors.danger}
+                  style={styles.locationStateText}
+                >
+                  {locationError}
+                </AppText>
               ) : null}
-              {locationsError ? (
-                <View style={styles.locationState}>
-                  <AppText style={styles.noLocationsTitle} weight="700">
-                    Could not load locations
-                  </AppText>
-                  <AppText
-                    color={theme.colors.textMuted}
-                    style={styles.locationStateText}
-                  >
-                    {locationsError}
-                  </AppText>
-                  <Pressable
-                    onPress={loadZones}
+              {recentLocations.length ? (
+                <AppText
+                  color={theme.colors.textMuted}
+                  style={styles.locationDetail}
+                >
+                  RECENT LOCATIONS
+                </AppText>
+              ) : (
+                <AppText
+                  color={theme.colors.textMuted}
+                  style={styles.locationStateText}
+                >
+                  No recent locations yet. Search or use your current location.
+                </AppText>
+              )}
+              {recentLocations.slice(0, 3).map((place, index) => (
+                <Pressable
+                  key={place.placeId + index}
+                  disabled={locationBusy}
+                  onPress={() => choosePlace(place)}
+                  style={[
+                    styles.locationOption,
+                    { borderBottomColor: theme.colors.border },
+                  ]}
+                >
+                  <View
                     style={[
-                      styles.retryButton,
-                      { backgroundColor: theme.colors.primary },
+                      styles.locationOptionIcon,
+                      { backgroundColor: theme.colors.primarySoft },
                     ]}
                   >
-                    <AppText
-                      color="#FFFFFF"
-                      style={styles.retryText}
-                      weight="700"
-                    >
-                      Try again
+                    <MapPin color={theme.colors.primary} size={18} />
+                  </View>
+                  <View style={styles.locationOptionCopy}>
+                    <AppText style={styles.locationName} weight="700">
+                      {locationName(place)}
                     </AppText>
-                  </Pressable>
-                </View>
-              ) : null}
-              {!locationsLoading && !locationsError
-                ? filteredLocations.map(location => {
-                    const selected = location.id === selectedLocation?.id;
-                    return (
-                      <Pressable
-                        key={location.id}
-                        onPress={() => chooseLocation(location)}
-                        style={({ pressed }) => [
-                          styles.locationOption,
-                          { borderBottomColor: theme.colors.border },
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.locationOptionIcon,
-                            {
-                              backgroundColor: selected
-                                ? theme.colors.primary
-                                : theme.colors.primarySoft,
-                            },
-                          ]}
-                        >
-                          <MapPin
-                            color={selected ? '#FFFFFF' : theme.colors.primary}
-                            size={18}
-                          />
-                        </View>
-                        <View style={styles.locationOptionCopy}>
-                          <AppText
-                            style={styles.locationName}
-                            weight={selected ? '800' : '700'}
-                          >
-                            {location.name}
-                          </AppText>
-                          <AppText
-                            color={theme.colors.textMuted}
-                            style={styles.locationDetail}
-                          >
-                            {location.detail}
-                          </AppText>
-                          <View style={styles.availabilityRow}>
-                            <Clock3 color="#087C67" size={12} />
-                            <AppText
-                              color="#087C67"
-                              style={styles.availabilityText}
-                              weight="600"
-                            >
-                              {location.eta}
-                            </AppText>
-                          </View>
-                        </View>
-                        <ChevronRight
-                          color={theme.colors.textMuted}
-                          size={18}
-                        />
-                      </Pressable>
-                    );
-                  })
-                : null}
-              {!locationsLoading &&
-              !locationsError &&
-              !filteredLocations.length ? (
-                <View style={styles.noLocations}>
-                  <MapPin color={theme.colors.textMuted} size={28} />
-                  <AppText style={styles.noLocationsTitle} weight="700">
-                    No service area found
-                  </AppText>
-                  <AppText
-                    color={theme.colors.textMuted}
-                    style={styles.noLocationsBody}
-                  >
-                    Try another service zone.
-                  </AppText>
-                </View>
-              ) : null}
+                    <AppText
+                      color={theme.colors.textMuted}
+                      style={styles.locationDetail}
+                    >
+                      {place.address}
+                    </AppText>
+                    <AppText
+                      color={theme.colors.textMuted}
+                      style={styles.locationDetail}
+                    >
+                      PIN: {place.pincode} ? {place.latitude}, {place.longitude}
+                    </AppText>
+                  </View>
+                  <ChevronRight color={theme.colors.textMuted} size={18} />
+                </Pressable>
+              ))}
             </ScrollView>
           </SafeAreaView>
         </View>
