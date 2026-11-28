@@ -15,6 +15,11 @@ export type LabTestItem = {
   test_timing: string | null;
   isActive: boolean;
   lab?: { fulfillment_type?: 'internal' | 'external_provider' };
+  provider_product?: {
+    provider_product_id: string;
+    provider_product_type: string;
+    name: string;
+  } | null;
   test: {
     test_id: number;
     category_id: number;

@@ -51,7 +51,7 @@ export function BookingRescheduleModal({
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const [selectedDay, setSelectedDay] = useState(0);
-  const [slots, setSlots] = useState<LabSlot[]>([]);
+  const [slots, setSlots] = useState<Array<LabSlot & { slot_id: number }>>([]);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);

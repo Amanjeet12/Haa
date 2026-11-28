@@ -37,6 +37,10 @@ import {
   getCustomerAddresses,
 } from '../api/addresses';
 import { getLabSlots, LabSlot } from '../api/labSlots';
+import {
+  buildExternalSlotRequest,
+  ExternalSlotRequest,
+} from '../services/externalLabSlots';
 import { fastingLabel } from '../api/labTests';
 import { createBooking } from '../api/bookings';
 import { getRecommendedLabs, RecommendedLab } from '../api/recommendedLabs';
@@ -90,6 +94,31 @@ function slotLabel(slot: LabSlot) {
 }
 
 function slotStartHasPassed(slot: LabSlot, now = new Date()) {
+  if (slot.providerTimeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: slot.providerTimeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(now);
+      const part = (type: string) =>
+        parts.find(item => item.type === type)?.value ?? '';
+      const current = `${part('year')}-${part('month')}-${part('day')}T${part(
+        'hour',
+      )}:${part('minute')}:${part('second')}`;
+      const start = `${slot.booking_date}T${
+        slot.start_time.length === 5 ? `${slot.start_time}:00` : slot.start_time
+      }`;
+      return start <= current;
+    } catch {
+      // Fall back to device time if the provider time zone is unsupported.
+    }
+  }
   const [year, month, day] = slot.booking_date.split('-').map(Number);
   const [hour, minute, second] = slot.start_time.split(':').map(Number);
   const start = new Date(year, month - 1, day, hour, minute, second || 0);
@@ -118,7 +147,9 @@ export function ReviewBookingScreen({ navigation }: Props) {
   const patientName = customer?.name ?? 'Primary patient';
   const [selectedDay, setSelectedDay] = useState(0);
   const [slots, setSlots] = useState<LabSlot[]>([]);
-  const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
+  const [selectedSlotId, setSelectedSlotId] = useState<number | string | null>(
+    null,
+  );
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
@@ -205,38 +236,6 @@ export function ReviewBookingScreen({ navigation }: Props) {
     };
   }, [cart.labId, currentSelectionPrice, selectedTestIdsKey, zone?.zone_id]);
 
-  useEffect(() => {
-    if (!cart.labId) {
-      setSlots([]);
-      setSelectedSlotId(null);
-      return;
-    }
-    let active = true;
-    setSlotsLoading(true);
-    setSlotsError(null);
-    setSelectedSlotId(null);
-    getLabSlots(cart.labId, selectedBookingDate)
-      .then(fetchedSlots => {
-        if (!active) return;
-        const activeSlots = fetchedSlots.filter(slot => slot.isActive);
-        setSlots(activeSlots);
-        setSelectedSlotId(activeSlots.find(isSlotBookable)?.slot_id ?? null);
-      })
-      .catch(error => {
-        if (!active) return;
-        setSlots([]);
-        setSlotsError(
-          error instanceof Error ? error.message : 'Unable to load slots.',
-        );
-      })
-      .finally(() => {
-        if (active) setSlotsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [cart.labId, selectedBookingDate]);
-
   const loadAddresses = useCallback(async () => {
     if (!authToken) {
       setAddresses([]);
@@ -272,6 +271,75 @@ export function ReviewBookingScreen({ navigation }: Props) {
   const selectedAddress =
     addresses.find(item => item.address_id === selectedAddressId) ?? null;
   const selectedLocation = selectedAddress?.billing_address?.location;
+  useEffect(() => {
+    if (!authToken || !cart.labId) {
+      setSlots([]);
+      setSelectedSlotId(null);
+      setSlotsLoading(false);
+      setSlotsError(null);
+      return;
+    }
+    let externalRequest: ExternalSlotRequest | undefined;
+    if (
+      cart.items.some(
+        item => item.labTest.lab?.fulfillment_type === 'external_provider',
+      )
+    ) {
+      try {
+        const address = selectedAddress?.billing_address;
+        externalRequest = buildExternalSlotRequest(
+          cart.labId,
+          selectedBookingDate,
+          address?.location?.pincode ?? address?.pincode ?? '',
+          cart.items,
+          members,
+        );
+      } catch (error) {
+        setSlots([]);
+        setSelectedSlotId(null);
+        setSlotsLoading(false);
+        setSlotsError(
+          error instanceof Error
+            ? error.message
+            : 'Complete patient and address details first.',
+        );
+        return;
+      }
+    }
+    let active = true;
+    setSlotsLoading(true);
+    setSlotsError(null);
+    setSlots([]);
+    setSelectedSlotId(null);
+    getLabSlots(cart.labId, selectedBookingDate, externalRequest)
+      .then(fetchedSlots => {
+        if (!active) return;
+        const activeSlots = fetchedSlots.filter(slot => slot.isActive);
+        setSlots(activeSlots);
+        setSelectedSlotId(activeSlots.find(isSlotBookable)?.slot_id ?? null);
+      })
+      .catch(error => {
+        if (active) {
+          setSlots([]);
+          setSlotsError(
+            error instanceof Error ? error.message : 'Unable to load slots.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setSlotsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authToken,
+    cart.labId,
+    cart.items,
+    selectedBookingDate,
+    selectedAddress,
+    members,
+  ]);
   const canProceedToPayment = Boolean(
     authToken &&
       customer &&
@@ -917,171 +985,223 @@ export function ReviewBookingScreen({ navigation }: Props) {
             title="Select date & slot"
             subtitle="Choose a convenient home-collection time"
           >
-            <View style={styles.dates}>
-              {dates.map((date, index) => {
-                const active = selectedDay === index;
-                return (
-                  <Pressable
-                    key={date.toISOString()}
-                    onPress={() =>
-                      runAuthenticatedAction(() => setSelectedDay(index))
-                    }
+            {!authToken ? (
+              <View
+                style={[
+                  styles.loginRequired,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.loginRequiredIcon,
+                    { backgroundColor: theme.colors.primarySoft },
+                  ]}
+                >
+                  <UserRound color={theme.colors.primary} size={20} />
+                </View>
+                <View style={styles.loginRequiredCopy}>
+                  <AppText style={styles.loginRequiredTitle} weight="800">
+                    You're not logged in
+                  </AppText>
+                  <AppText
+                    color={theme.colors.textMuted}
+                    style={styles.loginRequiredText}
+                  >
+                    Log in to view available dates and slots.
+                  </AppText>
+                </View>
+                <Pressable
+                  onPress={goToLogin}
+                  style={[
+                    styles.loginButton,
+                    { backgroundColor: theme.colors.primary },
+                  ]}
+                >
+                  <AppText
+                    color="#FFFFFF"
+                    style={styles.loginButtonText}
+                    weight="800"
+                  >
+                    Login
+                  </AppText>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <View style={styles.dates}>
+                  {dates.map((date, index) => {
+                    const active = selectedDay === index;
+                    return (
+                      <Pressable
+                        key={date.toISOString()}
+                        onPress={() =>
+                          runAuthenticatedAction(() => setSelectedDay(index))
+                        }
+                        style={[
+                          styles.date,
+                          {
+                            backgroundColor: active
+                              ? theme.colors.primary
+                              : theme.colors.surfaceMuted,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          color={active ? '#FFFFFF' : theme.colors.textMuted}
+                          style={styles.day}
+                          weight="700"
+                        >
+                          {date
+                            .toLocaleDateString('en-US', { weekday: 'short' })
+                            .toUpperCase()}
+                        </AppText>
+                        <AppText
+                          color={active ? '#FFFFFF' : theme.colors.text}
+                          style={styles.dateNumber}
+                          weight="800"
+                        >
+                          {date.getDate()}
+                        </AppText>
+                        <AppText
+                          color={active ? '#FFFFFF' : theme.colors.textMuted}
+                          style={styles.month}
+                        >
+                          {date
+                            .toLocaleDateString('en-US', { month: 'short' })
+                            .toUpperCase()}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {slotsLoading ? (
+                  <View
                     style={[
-                      styles.date,
-                      {
-                        backgroundColor: active
-                          ? theme.colors.primary
-                          : theme.colors.surfaceMuted,
-                      },
+                      styles.slotStatus,
+                      { backgroundColor: theme.colors.surfaceMuted },
+                    ]}
+                  >
+                    <ActivityIndicator
+                      color={theme.colors.primary}
+                      size="small"
+                    />
+                    <AppText
+                      color={theme.colors.textMuted}
+                      style={styles.slotStatusText}
+                    >
+                      Checking available slots…
+                    </AppText>
+                  </View>
+                ) : slotsError ? (
+                  <View
+                    style={[
+                      styles.slotStatus,
+                      { backgroundColor: theme.colors.surfaceMuted },
                     ]}
                   >
                     <AppText
-                      color={active ? '#FFFFFF' : theme.colors.textMuted}
-                      style={styles.day}
-                      weight="700"
+                      color={theme.colors.textMuted}
+                      style={styles.slotStatusText}
                     >
-                      {date
-                        .toLocaleDateString('en-US', { weekday: 'short' })
-                        .toUpperCase()}
+                      {slotsError}
                     </AppText>
+                  </View>
+                ) : slots.length ? (
+                  <View style={styles.times}>
+                    {slots.map(slot => {
+                      const active = selectedSlotId === slot.slot_id;
+                      const timePassed = slotStartHasPassed(slot);
+                      const bookable = isSlotBookable(slot);
+                      return (
+                        <Pressable
+                          key={slot.slot_id}
+                          disabled={!bookable}
+                          onPress={() =>
+                            runAuthenticatedAction(() =>
+                              setSelectedSlotId(slot.slot_id),
+                            )
+                          }
+                          style={[
+                            styles.time,
+                            {
+                              borderColor: active
+                                ? theme.colors.success
+                                : bookable
+                                ? theme.isDark
+                                  ? '#2F7669'
+                                  : '#8BD8C8'
+                                : theme.colors.border,
+                              backgroundColor: active
+                                ? theme.colors.success
+                                : bookable
+                                ? theme.isDark
+                                  ? '#123A34'
+                                  : '#EEFAF6'
+                                : theme.colors.surface,
+                              opacity: bookable ? 1 : 0.45,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            color={
+                              active
+                                ? '#FFFFFF'
+                                : bookable
+                                ? theme.isDark
+                                  ? '#5EEAD4'
+                                  : '#078A73'
+                                : theme.colors.textMuted
+                            }
+                            style={styles.timeText}
+                            weight="700"
+                          >
+                            {slotLabel(slot)}
+                          </AppText>
+                          <AppText
+                            color={
+                              active
+                                ? '#FFFFFF'
+                                : bookable
+                                ? theme.isDark
+                                  ? '#5EEAD4'
+                                  : '#078A73'
+                                : theme.colors.textMuted
+                            }
+                            style={styles.slotCount}
+                            weight={active ? '700' : '400'}
+                          >
+                            {active
+                              ? `✓ Selected · ${slot.available_booking_count} left`
+                              : timePassed
+                              ? 'Time passed'
+                              : slot.is_available
+                              ? `${slot.available_booking_count} left`
+                              : 'Full'}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.slotStatus,
+                      { backgroundColor: theme.colors.surfaceMuted },
+                    ]}
+                  >
                     <AppText
-                      color={active ? '#FFFFFF' : theme.colors.text}
-                      style={styles.dateNumber}
-                      weight="800"
+                      color={theme.colors.textMuted}
+                      style={styles.slotStatusText}
                     >
-                      {date.getDate()}
+                      No collection slots are available for this date.
                     </AppText>
-                    <AppText
-                      color={active ? '#FFFFFF' : theme.colors.textMuted}
-                      style={styles.month}
-                    >
-                      {date
-                        .toLocaleDateString('en-US', { month: 'short' })
-                        .toUpperCase()}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {slotsLoading ? (
-              <View
-                style={[
-                  styles.slotStatus,
-                  { backgroundColor: theme.colors.surfaceMuted },
-                ]}
-              >
-                <ActivityIndicator color={theme.colors.primary} size="small" />
-                <AppText
-                  color={theme.colors.textMuted}
-                  style={styles.slotStatusText}
-                >
-                  Checking available slots…
-                </AppText>
-              </View>
-            ) : slotsError ? (
-              <View
-                style={[
-                  styles.slotStatus,
-                  { backgroundColor: theme.colors.surfaceMuted },
-                ]}
-              >
-                <AppText
-                  color={theme.colors.textMuted}
-                  style={styles.slotStatusText}
-                >
-                  {slotsError}
-                </AppText>
-              </View>
-            ) : slots.length ? (
-              <View style={styles.times}>
-                {slots.map(slot => {
-                  const active = selectedSlotId === slot.slot_id;
-                  const timePassed = slotStartHasPassed(slot);
-                  const bookable = isSlotBookable(slot);
-                  return (
-                    <Pressable
-                      key={slot.slot_id}
-                      disabled={!bookable}
-                      onPress={() =>
-                        runAuthenticatedAction(() =>
-                          setSelectedSlotId(slot.slot_id),
-                        )
-                      }
-                      style={[
-                        styles.time,
-                        {
-                          borderColor: active
-                            ? theme.colors.success
-                            : bookable
-                            ? theme.isDark
-                              ? '#2F7669'
-                              : '#8BD8C8'
-                            : theme.colors.border,
-                          backgroundColor: active
-                            ? theme.colors.success
-                            : bookable
-                            ? theme.isDark
-                              ? '#123A34'
-                              : '#EEFAF6'
-                            : theme.colors.surface,
-                          opacity: bookable ? 1 : 0.45,
-                        },
-                      ]}
-                    >
-                      <AppText
-                        color={
-                          active
-                            ? '#FFFFFF'
-                            : bookable
-                            ? theme.isDark
-                              ? '#5EEAD4'
-                              : '#078A73'
-                            : theme.colors.textMuted
-                        }
-                        style={styles.timeText}
-                        weight="700"
-                      >
-                        {slotLabel(slot)}
-                      </AppText>
-                      <AppText
-                        color={
-                          active
-                            ? '#FFFFFF'
-                            : bookable
-                            ? theme.isDark
-                              ? '#5EEAD4'
-                              : '#078A73'
-                            : theme.colors.textMuted
-                        }
-                        style={styles.slotCount}
-                        weight={active ? '700' : '400'}
-                      >
-                        {active
-                          ? `✓ Selected · ${slot.available_booking_count} left`
-                          : timePassed
-                          ? 'Time passed'
-                          : slot.is_available
-                          ? `${slot.available_booking_count} left`
-                          : 'Full'}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : (
-              <View
-                style={[
-                  styles.slotStatus,
-                  { backgroundColor: theme.colors.surfaceMuted },
-                ]}
-              >
-                <AppText
-                  color={theme.colors.textMuted}
-                  style={styles.slotStatusText}
-                >
-                  No collection slots are available for this date.
-                </AppText>
-              </View>
+                  </View>
+                )}
+              </>
             )}
           </StepCard>
           <StepCard

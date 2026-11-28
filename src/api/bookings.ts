@@ -16,7 +16,7 @@ export type CreateBookingBody = {
   collection_address: CollectionAddress;
   items: Array<{
     lab_test_id: number;
-    slot_id: number;
+    slot_id: number | string;
     family_member_id: number;
   }>;
 };
