@@ -124,6 +124,31 @@ export function getCitySuggestions(
   return getPlaceSuggestions(input, sessionToken, signal, true);
 }
 
+export async function getPincodeForCoordinates(
+  latitude: number,
+  longitude: number,
+) {
+  const params = new URLSearchParams({
+    latlng: `${latitude},${longitude}`,
+    key: requireApiKey(),
+  });
+  const response = await fetch(
+    `https://maps.googleapis.com/maps/api/geocode/json?${params.toString()}`,
+  );
+  const payload = await parseGoogleResponse<{
+    status: string;
+    results?: Array<{
+      address_components?: Array<{ long_name?: string; types?: string[] }>;
+    }>;
+  }>(response);
+  if (payload.status !== 'OK') {
+    throw new Error('Unable to resolve the location PIN code.');
+  }
+  return payload.results
+    ?.flatMap(result => result.address_components ?? [])
+    .find(component => component.types?.includes('postal_code'))?.long_name;
+}
+
 export async function getPlaceDetails(
   placeId: string,
   sessionToken: string,

@@ -17,7 +17,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 
-import { LabTestItem } from '../../api/labTests';
+import { fastingLabel, fastingRequired, LabTestItem } from '../../api/labTests';
 import { useAppTheme } from '../../theme';
 import { AppText } from '../AppText';
 import { Lab } from '../labs';
@@ -46,7 +46,8 @@ export function TestDetailsSheet({
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
   if (!item) return null;
-  const fasting = item.test.requirements?.fasting_required;
+  const fasting = fastingRequired(item);
+  const external = item.lab?.fulfillment_type === 'external_provider';
   const bottomInset = Math.max(insets.bottom, 48);
   const markers = item.test.included_tests ?? [];
   const markerRows = Array.from(
@@ -122,16 +123,12 @@ export function TestDetailsSheet({
               <Info
                 icon={<Clock3 color={theme.colors.primary} size={12} />}
                 label="Fasting"
-                value={
-                  fasting
-                    ? `${item.test.requirements?.fasting_duration ?? ''} hours`
-                    : 'Not required'
-                }
+                value={fastingLabel(item)}
               />
               <Info
                 icon={<FlaskConical color={theme.colors.primary} size={12} />}
                 label="Report"
-                value={item.test_timing}
+                value={item.test_timing ?? 'Contact lab'}
               />
             </View>
             <AppText style={styles.sectionTitle} weight="800">
@@ -139,10 +136,10 @@ export function TestDetailsSheet({
             </AppText>
             <View style={styles.markers}>
               {markerRows.map((row, rowIndex) => (
-                <View key={`${rowIndex}-${row[0]}`} style={styles.markerRow}>
-                  {row.map(marker => (
+                <View key={rowIndex} style={styles.markerRow}>
+                  {row.map((marker, markerIndex) => (
                     <View
-                      key={marker}
+                      key={`${rowIndex}-${markerIndex}`}
                       style={[
                         styles.marker,
                         {
@@ -154,9 +151,19 @@ export function TestDetailsSheet({
                       ]}
                     >
                       <View style={styles.dot} />
-                      <AppText style={styles.markerText} numberOfLines={2}>
-                        {marker}
-                      </AppText>
+                      <View style={styles.markerText}>
+                        <AppText style={styles.markerLabel}>
+                          {typeof marker === 'string' ? marker : marker.name}
+                        </AppText>
+                        {typeof marker !== 'string' && marker.groupName ? (
+                          <AppText
+                            color={theme.colors.textMuted}
+                            style={styles.markerGroup}
+                          >
+                            {marker.groupName}
+                          </AppText>
+                        ) : null}
+                      </View>
                     </View>
                   ))}
                   {row.length === 1 ? (
@@ -179,11 +186,15 @@ export function TestDetailsSheet({
                 color={theme.isDark ? '#FDE68A' : '#7C5800'}
                 style={styles.warningText}
               >
-                {fasting
-                  ? `Fasting is required for ${
-                      item.test.requirements?.fasting_duration ?? ''
-                    } hours. Preparation instructions will be repeated in your booking confirmation.`
-                  : 'No fasting is required. Follow the instructions shared in your booking confirmation.'}
+                {fasting === true
+                  ? `Fasting is required${
+                      item.test.requirements?.fasting_duration
+                        ? ` for ${item.test.requirements.fasting_duration} hours`
+                        : ''
+                    }. Follow the instructions shared in your booking confirmation.`
+                  : fasting === false || !external
+                  ? 'No fasting is required. Follow the instructions shared in your booking confirmation.'
+                  : 'Contact the lab for preparation instructions.'}
               </AppText>
             </View>
             <AppText style={styles.sectionTitle} weight="800">
@@ -230,16 +241,21 @@ export function TestDetailsSheet({
                 >
                   {lab.certifications.join(' · ')}
                 </AppText>
-                <AppText
-                  color="#078A73"
-                  style={styles.providerMeta}
-                  weight="700"
-                >
-                  Home collection
-                </AppText>
+                {(!external ||
+                  item.test.requirements?.isHomeCollectible != null) && (
+                  <AppText
+                    color="#078A73"
+                    style={styles.providerMeta}
+                    weight="700"
+                  >
+                    {external && !item.test.requirements?.isHomeCollectible
+                      ? 'Home collection unavailable'
+                      : 'Home collection'}
+                  </AppText>
+                )}
               </View>
               <AppText style={styles.providerTime} weight="700">
-                {item.test_timing}
+                {item.test_timing ?? (external ? 'Contact lab' : '')}
               </AppText>
             </View>
           </ScrollView>
@@ -401,7 +417,9 @@ const styles = StyleSheet.create({
   },
   markerSpacer: { flex: 1 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
-  markerText: { flex: 1, fontSize: 10, lineHeight: 11 },
+  markerText: { flex: 1, paddingVertical: 6 },
+  markerLabel: { fontSize: 10, lineHeight: 12 },
+  markerGroup: { fontSize: 8, lineHeight: 11, marginTop: 2 },
   warning: {
     borderRadius: 10,
     padding: 11,

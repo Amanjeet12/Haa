@@ -37,6 +37,7 @@ import {
   getCustomerAddresses,
 } from '../api/addresses';
 import { getLabSlots, LabSlot } from '../api/labSlots';
+import { fastingLabel } from '../api/labTests';
 import { createBooking } from '../api/bookings';
 import { getRecommendedLabs, RecommendedLab } from '../api/recommendedLabs';
 import {
@@ -805,7 +806,10 @@ export function ReviewBookingScreen({ navigation }: Props) {
                         sample ·{' '}
                         {entry.labTest.test.included_tests?.length ?? 0}{' '}
                         parameters · Fasting{' '}
-                        {entry.labTest.test.requirements?.fasting_required
+                        {entry.labTest.lab?.fulfillment_type ===
+                        'external_provider'
+                          ? fastingLabel(entry.labTest).toLowerCase()
+                          : entry.labTest.test.requirements?.fasting_required
                           ? `${
                               entry.labTest.test.requirements
                                 .fasting_duration ?? ''

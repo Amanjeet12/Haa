@@ -20,6 +20,7 @@ import {
   createPlacesSessionToken,
   getPlaceDetails,
   getPlaceSuggestions,
+  getPincodeForCoordinates,
   PlaceSuggestion,
   SelectedPlace,
 } from '../services/places';
@@ -27,6 +28,8 @@ import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
 import { useAppDispatch } from '../store';
 import { fetchZones, setSelectedZone } from '../store/zonesSlice';
+import { storageKeys } from '../config/app';
+import { writeJson } from '../storage/storage';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Location'>;
 
@@ -123,6 +126,22 @@ export function LocationScreen({ navigation }: Props) {
     if (selectedPlace) {
       setIsResolvingZone(true);
       setError('');
+      let pincode = selectedPlace.pincode;
+      try {
+        pincode =
+          pincode ??
+          (await getPincodeForCoordinates(
+            selectedPlace.latitude,
+            selectedPlace.longitude,
+          ));
+        if (!pincode) throw new Error('PIN code unavailable');
+      } catch {
+        setIsResolvingZone(false);
+        setError(
+          'We could not save the PIN code for this location. Please try another location.',
+        );
+        return;
+      }
       const result = await dispatch(
         fetchZones({
           lat: selectedPlace.latitude,
@@ -131,6 +150,15 @@ export function LocationScreen({ navigation }: Props) {
       );
       setIsResolvingZone(false);
       if (fetchZones.fulfilled.match(result)) {
+        try {
+          await writeJson(storageKeys.selectedLocation, {
+            ...selectedPlace,
+            pincode,
+          });
+        } catch {
+          setError('We could not save this location. Please try again.');
+          return;
+        }
         const normalizedPlaceName = selectedPlace.label.trim().toLowerCase();
         const matchingZone = result.payload.items.find(
           zone => zone.zone_name.trim().toLowerCase() === normalizedPlaceName,

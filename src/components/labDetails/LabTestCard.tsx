@@ -5,7 +5,7 @@ import Droplets from 'lucide-react-native/icons/droplets';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { LabTestItem } from '../../api/labTests';
+import { fastingLabel, LabTestItem } from '../../api/labTests';
 import { useAppTheme } from '../../theme';
 import { AppText } from '../AppText';
 
@@ -33,9 +33,7 @@ export function LabTestCard({
     : selected
     ? theme.colors.primary
     : theme.colors.border;
-  const fasting = item.test.requirements?.fasting_required
-    ? `${item.test.requirements.fasting_duration ?? ''} hours`
-    : 'Not required';
+  const fasting = fastingLabel(item);
   return (
     <Pressable
       onPress={onPress}
@@ -89,7 +87,7 @@ export function LabTestCard({
           value={item.test.requirements?.sample_type ?? 'Contact lab'}
         />
         <Info label="Fasting" value={fasting} />
-        <Info label="Report" value={item.test_timing} />
+        <Info label="Report" value={item.test_timing ?? 'Contact lab'} />
       </View>
       <View style={styles.included}>
         <ListChecks color={theme.colors.primary} size={14} />

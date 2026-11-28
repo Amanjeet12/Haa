@@ -56,6 +56,25 @@ export type LabsPage = {
 
 type LabsResponse = LabsPage & { success: number | string; msg: string };
 
+export async function getLabsByLocation(location: {
+  latitude: number;
+  longitude: number;
+  pincode: string;
+}): Promise<LabsPage> {
+  const query = `lat=${encodeURIComponent(
+    location.latitude,
+  )}&lng=${encodeURIComponent(location.longitude)}&pincode=${encodeURIComponent(
+    location.pincode,
+  )}`;
+  const url = `${apiBaseUrl}/customer/labs/location?${query}`;
+  console.log('[Labs location] Request URL:', url);
+  const response = await apiRequest<LabsResponse>(url);
+  if (Number(response.success) !== 1 || !Array.isArray(response.data)) {
+    throw new Error(response.msg || 'Unable to fetch labs.');
+  }
+  return { data: response.data, meta: response.meta };
+}
+
 export async function getLabsByZone(
   zoneId: number,
   start?: number,

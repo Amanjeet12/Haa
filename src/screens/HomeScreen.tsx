@@ -38,7 +38,10 @@ import { useAppDispatch, useAppSelector } from '../store';
 import { requestHealthViewLogin } from '../store/authSlice';
 import { fetchZones, setSelectedZone } from '../store/zonesSlice';
 import { zoneAvailabilityLabel } from '../api/zones';
-import { ApiLab, getLabsByZone } from '../api/labs';
+import { ApiLab, getLabsByLocation } from '../api/labs';
+import { storageKeys } from '../config/app';
+import { readJson, removeStoredValue } from '../storage/storage';
+import { SelectedPlace } from '../services/places';
 import { Blog, getBlogs } from '../api/blogs';
 import { getEcommerceEnabled } from '../api/ecommerceSettings';
 import { FeaturedLabs } from '../components/labs/FeaturedLabs';
@@ -80,7 +83,8 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
     null,
   );
   const [labCountError, setLabCountError] = useState(false);
-  const [labCountZoneId, setLabCountZoneId] = useState<number | null>(null);
+  const [labLocation, setLabLocation] = useState<SelectedPlace | null>(null);
+  const [locationLoaded, setLocationLoaded] = useState(false);
   const [areaLabs, setAreaLabs] = useState<ApiLab[]>([]);
   const [pendingReview, setPendingReview] =
     useState<PendingBookingReview | null>(null);
@@ -141,14 +145,18 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const quickCommerceAvailable = Boolean(
     selectedZone?.has_zone_based_quick_delivery_vendor,
   );
+  const labsAvailable =
+    accreditedLabCount === null
+      ? Boolean(selectedZone?.has_active_labs)
+      : accreditedLabCount > 0;
   const unserviceableLocation = Boolean(
     selectedZone &&
-      !selectedZone.has_active_labs &&
+      !labsAvailable &&
       !selectedZone.has_zone_based_quick_delivery_vendor,
   );
   const showGlobalStoreHero = Boolean(selectedZone && !quickCommerceAvailable);
   const showGlobalStoreCare = Boolean(
-    selectedZone && !selectedZone.has_active_labs,
+    selectedZone && !labsAvailable,
   );
 
   const loadZones = useCallback(() => {
@@ -189,9 +197,31 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   }, [ecommerceEnabled, unserviceableLocation]);
 
   useEffect(() => {
+    if (!isFocused) return;
+    let active = true;
+    readJson<SelectedPlace>(storageKeys.selectedLocation)
+      .then(location => {
+        if (active) setLabLocation(location);
+      })
+      .catch(() => {
+        if (active) setLabLocation(null);
+      })
+      .finally(() => {
+        if (active) setLocationLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isFocused]);
+
+  useEffect(() => {
     let active = true;
 
-    if (!selectedZone?.zone_id || selectedZone.is_custom_location) {
+    if (
+      !labLocation?.pincode ||
+      !Number.isFinite(labLocation.latitude) ||
+      !Number.isFinite(labLocation.longitude)
+    ) {
       setAccreditedLabCount(null);
       setAreaLabs([]);
       setLabCountError(false);
@@ -203,8 +233,11 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
     setAccreditedLabCount(null);
     setAreaLabs([]);
     setLabCountError(false);
-    setLabCountZoneId(selectedZone.zone_id);
-    getLabsByZone(selectedZone.zone_id, 0, 19)
+    getLabsByLocation({
+      latitude: labLocation.latitude,
+      longitude: labLocation.longitude,
+      pincode: labLocation.pincode,
+    })
       .then(page => {
         if (!Number.isInteger(page.meta?.total) || page.meta.total < 0) {
           throw new Error('Invalid lab total');
@@ -224,21 +257,20 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
     return () => {
       active = false;
     };
-  }, [selectedZone?.zone_id, selectedZone?.is_custom_location]);
+  }, [labLocation]);
 
-  const currentLabCount =
-    labCountZoneId === selectedZone?.zone_id ? accreditedLabCount : null;
-  const currentLabCountError =
-    labCountZoneId === selectedZone?.zone_id && labCountError;
-  const labCountLabel = !selectedZone
-    ? 'Choose your location'
-    : selectedZone.is_custom_location
-    ? 'Labs unavailable in this area'
-    : currentLabCountError
-    ? 'Lab availability unavailable'
-    : currentLabCount === null
-    ? 'Checking nearby labs...'
-    : `${currentLabCount} ${currentLabCount === 1 ? 'lab' : 'labs'} available`;
+  const currentLabCount = accreditedLabCount;
+  const currentLabCountError = labCountError;
+  const labCountLabel =
+    locationLoaded && !labLocation?.pincode
+      ? 'Choose your location'
+      : currentLabCountError
+      ? 'Lab availability unavailable'
+      : currentLabCount === null
+      ? 'Checking nearby labs...'
+      : `${currentLabCount} ${
+          currentLabCount === 1 ? 'lab' : 'labs'
+        } available`;
   const nearbyLabsLabel =
     currentLabCount === null
       ? labCountLabel
@@ -246,7 +278,11 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
 
   const chooseLocation = (location: ServiceLocation) => {
     const zone = zones.find(item => String(item.zone_id) === location.id);
-    if (zone) dispatch(setSelectedZone(zone));
+    if (zone && zone.zone_id !== selectedZone?.zone_id) {
+      setLabLocation(null);
+      removeStoredValue(storageKeys.selectedLocation).catch(() => {});
+      dispatch(setSelectedZone(zone));
+    }
     setLocationOpen(false);
   };
 
@@ -638,9 +674,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                     onFindLab={() => navigation.navigate('Search')}
                   />
 
-                  {labCountZoneId === selectedZone?.zone_id &&
-                  areaLabs.length > 0 &&
-                  !currentLabCountError ? (
+                  {areaLabs.length > 0 && !currentLabCountError ? (
                     <FeaturedLabs
                       labs={areaLabs}
                       onSeeAll={() => navigation.navigate('Labs')}
