@@ -11,15 +11,32 @@ export type CollectionAddress = {
   address: string;
 };
 
-export type CreateBookingBody = {
-  booking_date: string;
-  collection_address: CollectionAddress;
-  items: Array<{
-    lab_test_id: number;
-    slot_id: number | string;
-    family_member_id: number;
-  }>;
-};
+export type CreateBookingBody =
+  | {
+      booking_date: string;
+      collection_address: CollectionAddress;
+      items: Array<{
+        lab_test_id: number;
+        slot_id: number | string;
+        family_member_id: number;
+      }>;
+    }
+  | {
+      lab_id: number;
+      booking_date: string;
+      collection_address: {
+        addressLine1: string;
+        city: string;
+        state: string;
+        country: string;
+        pincode: string;
+      };
+      appointment: { date: string; startTime: string; timeZone: string };
+      payment_method: 'online';
+      email: string;
+      paymentDetails: { payType: 'POSTPAID' };
+      items: Array<{ lab_test_id: number; family_member_id: number }>;
+    };
 
 export type BookingPaymentData = {
   booking_order: {

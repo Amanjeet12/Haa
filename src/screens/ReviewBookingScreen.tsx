@@ -19,6 +19,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
@@ -146,6 +147,10 @@ export function ReviewBookingScreen({ navigation }: Props) {
   const patientId = customer ? String(customer.customer_id) : 'guest-primary';
   const patientName = customer?.name ?? 'Primary patient';
   const [selectedDay, setSelectedDay] = useState(0);
+  const [bookingEmail, setBookingEmail] = useState(customer?.email ?? '');
+  useEffect(() => {
+    setBookingEmail(customer?.email ?? '');
+  }, [customer?.customer_id, customer?.email]);
   const [slots, setSlots] = useState<LabSlot[]>([]);
   const [selectedSlotId, setSelectedSlotId] = useState<number | string | null>(
     null,
@@ -271,6 +276,12 @@ export function ReviewBookingScreen({ navigation }: Props) {
   const selectedAddress =
     addresses.find(item => item.address_id === selectedAddressId) ?? null;
   const selectedLocation = selectedAddress?.billing_address?.location;
+  const isExternalLab = cart.items.some(
+    item => item.labTest.lab?.fulfillment_type === 'external_provider',
+  );
+  const validBookingEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+    bookingEmail.trim(),
+  );
   useEffect(() => {
     if (!authToken || !cart.labId) {
       setSlots([]);
@@ -280,17 +291,13 @@ export function ReviewBookingScreen({ navigation }: Props) {
       return;
     }
     let externalRequest: ExternalSlotRequest | undefined;
-    if (
-      cart.items.some(
-        item => item.labTest.lab?.fulfillment_type === 'external_provider',
-      )
-    ) {
+    if (isExternalLab) {
       try {
         const address = selectedAddress?.billing_address;
         externalRequest = buildExternalSlotRequest(
           cart.labId,
           selectedBookingDate,
-          address?.location?.pincode ?? address?.pincode ?? '',
+          (address?.location?.pincode ?? address?.pincode ?? '').trim(),
           cart.items,
           members,
         );
@@ -336,6 +343,7 @@ export function ReviewBookingScreen({ navigation }: Props) {
     authToken,
     cart.labId,
     cart.items,
+    isExternalLab,
     selectedBookingDate,
     selectedAddress,
     members,
@@ -355,8 +363,11 @@ export function ReviewBookingScreen({ navigation }: Props) {
           isSlotBookable(slot),
       ) &&
       selectedAddress?.billing_address &&
-      (selectedLocation?.latitude ?? selectedLocation?.lat) !== undefined &&
-      (selectedLocation?.longitude ?? selectedLocation?.lng) !== undefined &&
+      (!isExternalLab || validBookingEmail) &&
+      (isExternalLab ||
+        ((selectedLocation?.latitude ?? selectedLocation?.lat) !== undefined &&
+          (selectedLocation?.longitude ?? selectedLocation?.lng) !==
+            undefined)) &&
       cart.items.every(
         item =>
           item.beneficiaryIds.length > 0 &&
@@ -395,6 +406,10 @@ export function ReviewBookingScreen({ navigation }: Props) {
       showBookingError('Select a collection address.');
       return;
     }
+    if (isExternalLab && !validBookingEmail) {
+      showBookingError('Enter a valid email address.');
+      return;
+    }
 
     const items = cart.items.flatMap(item =>
       item.beneficiaryIds.map(beneficiaryId => ({
@@ -414,30 +429,71 @@ export function ReviewBookingScreen({ navigation }: Props) {
     const location = details.location;
     const lat = location?.latitude ?? location?.lat;
     const lng = location?.longitude ?? location?.lng;
-    if (lat === undefined || lng === undefined) {
+    if (!isExternalLab && (lat === undefined || lng === undefined)) {
       showBookingError('The selected address is missing map coordinates.');
+      return;
+    }
+    const selectedSlot = slots.find(slot => slot.slot_id === selectedSlotId);
+    if (
+      !selectedSlot ||
+      selectedSlot.booking_date !== selectedBookingDate ||
+      !isSlotBookable(selectedSlot)
+    ) {
+      showBookingError('Select an available collection slot.');
+      return;
+    }
+    const pincode = (location?.pincode ?? details.pincode ?? '').trim();
+    if (isExternalLab && !/^\d{6}$/.test(pincode)) {
+      showBookingError('Select a collection address with a valid PIN code.');
       return;
     }
 
     setBookingLoading(true);
     try {
-      const payment = await createBooking(authToken, {
-        booking_date: selectedBookingDate,
-        collection_address: {
-          lat,
-          lng,
-          city: location?.city ?? details.city ?? '',
-          name: customer.name,
-          type:
-            location?.type ??
-            details.addressType ??
-            details.address_type ??
-            'Home',
-          phone: customer.phone,
-          address: addressLine(selectedAddress),
-        },
-        items,
-      });
+      const payment = await createBooking(
+        authToken,
+        isExternalLab
+          ? {
+              lab_id: cart.labId!,
+              booking_date: selectedBookingDate,
+              collection_address: {
+                addressLine1: addressLine(selectedAddress),
+                city: location?.city ?? details.city ?? '',
+                state: location?.state ?? details.state ?? '',
+                country: 'India',
+                pincode,
+              },
+              appointment: {
+                date: selectedBookingDate,
+                startTime: selectedSlot.start_time.slice(0, 5),
+                timeZone: 'IST',
+              },
+              payment_method: 'online',
+              email: bookingEmail.trim(),
+              paymentDetails: { payType: 'POSTPAID' },
+              items: items.map(({ lab_test_id, family_member_id }) => ({
+                lab_test_id,
+                family_member_id,
+              })),
+            }
+          : {
+              booking_date: selectedBookingDate,
+              collection_address: {
+                lat: lat!,
+                lng: lng!,
+                city: location?.city ?? details.city ?? '',
+                name: customer.name,
+                type:
+                  location?.type ??
+                  details.addressType ??
+                  details.address_type ??
+                  'Home',
+                phone: customer.phone,
+                address: addressLine(selectedAddress),
+              },
+              items,
+            },
+      );
 
       try {
         await RazorpayCheckout.open({
@@ -449,7 +505,9 @@ export function ReviewBookingScreen({ navigation }: Props) {
           description: `Booking ${payment.booking_order.booking_no}`,
           prefill: {
             name: customer.name,
-            email: customer.email ?? undefined,
+            email: isExternalLab
+              ? bookingEmail.trim()
+              : customer.email ?? undefined,
             contact: customer.phone,
           },
           theme: { color: theme.colors.primary },
@@ -980,8 +1038,97 @@ export function ReviewBookingScreen({ navigation }: Props) {
               }
             />
           )}
+          {isExternalLab && (
+            <StepCard
+              number="02"
+              title="Email address"
+              subtitle="Required for your external lab booking"
+            >
+              <TextInput
+                accessibilityLabel="Email address"
+                autoCapitalize="none"
+                autoComplete="email"
+                keyboardType="email-address"
+                onChangeText={setBookingEmail}
+                placeholder="Enter your email address"
+                placeholderTextColor={theme.colors.textMuted}
+                style={[
+                  styles.bookingEmail,
+                  {
+                    color: theme.colors.text,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+                value={bookingEmail}
+              />
+            </StepCard>
+          )}
+          {isExternalLab && (
+            <StepCard
+              number="03"
+              title="Collection address"
+              subtitle="Where should our phlebotomist visit?"
+            >
+              <Pressable
+                onPress={() => runAuthenticatedAction(openAddresses)}
+                style={[
+                  styles.address,
+                  { backgroundColor: theme.colors.surfaceMuted },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.locationIcon,
+                    { backgroundColor: theme.colors.primarySoft },
+                  ]}
+                >
+                  <MapPin color={theme.colors.primary} size={17} />
+                </View>
+                <View style={styles.grow}>
+                  <AppText style={styles.patientName} weight="700">
+                    {addressesLoading
+                      ? 'Loading addresses…'
+                      : selectedAddress
+                      ? addressTitle(selectedAddress)
+                      : 'No saved address'}
+                  </AppText>
+                  <AppText color={theme.colors.textMuted} style={styles.small}>
+                    {selectedAddress
+                      ? addressLine(selectedAddress)
+                      : zone?.zone_name ?? 'Add a collection address'}
+                  </AppText>
+                </View>
+                {!!addresses.length && (
+                  <View style={styles.changeAddress}>
+                    <AppText
+                      color={theme.colors.primary}
+                      style={styles.change}
+                      weight="700"
+                    >
+                      Change
+                    </AppText>
+                    <ChevronDown
+                      color={theme.colors.primary}
+                      size={13}
+                      style={addressesOpen ? styles.chevronOpen : undefined}
+                    />
+                  </View>
+                )}
+              </Pressable>
+              <Pressable onPress={createAddress} style={styles.addAddress}>
+                <Plus color={theme.colors.primary} size={12} />
+                <AppText
+                  color={theme.colors.primary}
+                  style={styles.addText}
+                  weight="700"
+                >
+                  Add another address
+                </AppText>
+              </Pressable>
+            </StepCard>
+          )}
           <StepCard
-            number="02"
+            number={isExternalLab ? '04' : '02'}
             title="Select date & slot"
             subtitle="Choose a convenient home-collection time"
           >
@@ -1111,7 +1258,11 @@ export function ReviewBookingScreen({ navigation }: Props) {
                     </AppText>
                   </View>
                 ) : slots.length ? (
-                  <View style={styles.times}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.times}
+                  >
                     {slots.map(slot => {
                       const active = selectedSlotId === slot.slot_id;
                       const timePassed = slotStartHasPassed(slot);
@@ -1185,7 +1336,7 @@ export function ReviewBookingScreen({ navigation }: Props) {
                         </Pressable>
                       );
                     })}
-                  </View>
+                  </ScrollView>
                 ) : (
                   <View
                     style={[
@@ -1204,68 +1355,70 @@ export function ReviewBookingScreen({ navigation }: Props) {
               </>
             )}
           </StepCard>
-          <StepCard
-            number="03"
-            title="Collection address"
-            subtitle="Where should our phlebotomist visit?"
-          >
-            <Pressable
-              onPress={() => runAuthenticatedAction(openAddresses)}
-              style={[
-                styles.address,
-                { backgroundColor: theme.colors.surfaceMuted },
-              ]}
+          {!isExternalLab && (
+            <StepCard
+              number="03"
+              title="Collection address"
+              subtitle="Where should our phlebotomist visit?"
             >
-              <View
+              <Pressable
+                onPress={() => runAuthenticatedAction(openAddresses)}
                 style={[
-                  styles.locationIcon,
-                  { backgroundColor: theme.colors.primarySoft },
+                  styles.address,
+                  { backgroundColor: theme.colors.surfaceMuted },
                 ]}
               >
-                <MapPin color={theme.colors.primary} size={17} />
-              </View>
-              <View style={styles.grow}>
-                <AppText style={styles.patientName} weight="700">
-                  {addressesLoading
-                    ? 'Loading addresses…'
-                    : selectedAddress
-                    ? addressTitle(selectedAddress)
-                    : 'No saved address'}
-                </AppText>
-                <AppText color={theme.colors.textMuted} style={styles.small}>
-                  {selectedAddress
-                    ? addressLine(selectedAddress)
-                    : zone?.zone_name ?? 'Add a collection address'}
-                </AppText>
-              </View>
-              {!!addresses.length && (
-                <View style={styles.changeAddress}>
-                  <AppText
-                    color={theme.colors.primary}
-                    style={styles.change}
-                    weight="700"
-                  >
-                    Change
-                  </AppText>
-                  <ChevronDown
-                    color={theme.colors.primary}
-                    size={13}
-                    style={addressesOpen ? styles.chevronOpen : undefined}
-                  />
+                <View
+                  style={[
+                    styles.locationIcon,
+                    { backgroundColor: theme.colors.primarySoft },
+                  ]}
+                >
+                  <MapPin color={theme.colors.primary} size={17} />
                 </View>
-              )}
-            </Pressable>
-            <Pressable onPress={createAddress} style={styles.addAddress}>
-              <Plus color={theme.colors.primary} size={12} />
-              <AppText
-                color={theme.colors.primary}
-                style={styles.addText}
-                weight="700"
-              >
-                Add another address
-              </AppText>
-            </Pressable>
-          </StepCard>
+                <View style={styles.grow}>
+                  <AppText style={styles.patientName} weight="700">
+                    {addressesLoading
+                      ? 'Loading addresses…'
+                      : selectedAddress
+                      ? addressTitle(selectedAddress)
+                      : 'No saved address'}
+                  </AppText>
+                  <AppText color={theme.colors.textMuted} style={styles.small}>
+                    {selectedAddress
+                      ? addressLine(selectedAddress)
+                      : zone?.zone_name ?? 'Add a collection address'}
+                  </AppText>
+                </View>
+                {!!addresses.length && (
+                  <View style={styles.changeAddress}>
+                    <AppText
+                      color={theme.colors.primary}
+                      style={styles.change}
+                      weight="700"
+                    >
+                      Change
+                    </AppText>
+                    <ChevronDown
+                      color={theme.colors.primary}
+                      size={13}
+                      style={addressesOpen ? styles.chevronOpen : undefined}
+                    />
+                  </View>
+                )}
+              </Pressable>
+              <Pressable onPress={createAddress} style={styles.addAddress}>
+                <Plus color={theme.colors.primary} size={12} />
+                <AppText
+                  color={theme.colors.primary}
+                  style={styles.addText}
+                  weight="700"
+                >
+                  Add another address
+                </AppText>
+              </Pressable>
+            </StepCard>
+          )}
         </ScrollView>
         <FamilyMembersSheet
           visible={membersOpen}
@@ -2085,9 +2238,16 @@ const styles = StyleSheet.create({
   day: { fontSize: 6, lineHeight: 8 },
   dateNumber: { fontSize: 14, lineHeight: 17 },
   month: { fontSize: 6, lineHeight: 8 },
-  times: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 },
+  times: { flexDirection: 'row', gap: 7, paddingTop: 10 },
+  bookingEmail: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    fontSize: 14,
+  },
   time: {
-    minWidth: '31%',
+    width: 112,
     minHeight: 48,
     borderWidth: 1,
     borderRadius: 10,
