@@ -1,7 +1,8 @@
 import { storageKeys } from '../config/app';
 import { readJson, writeJson } from '../storage/storage';
+import { store } from '../store';
 import type { AppDispatch } from '../store';
-import { fetchZones, setSelectedZone } from '../store/zonesSlice';
+import { setSelectedZone } from '../store/zonesSlice';
 import { getAddressForCoordinates, SelectedPlace } from './places';
 
 export function locationName(place: SelectedPlace): string {
@@ -38,9 +39,6 @@ export async function selectLocation(
       : undefined;
   const pincode = place.pincode || address?.pincode;
   if (!pincode) throw new Error('PIN code unavailable for this location.');
-  const result = await dispatch(
-    fetchZones({ lat: place.latitude, lng: place.longitude }),
-  ).unwrap();
   const selected =
     place.placeId === 'current-location' && address?.address
       ? {
@@ -75,9 +73,9 @@ export async function selectLocation(
       ),
     ].slice(0, 10),
   );
-  const zone =
-    result.items.find(item => item.is_coordinate_in_zone) ??
-    result.items.find(
+  const zone = store
+    .getState()
+    .zones.items.find(
       item =>
         item.zone_name.trim().toLowerCase() ===
         place.label.trim().toLowerCase(),

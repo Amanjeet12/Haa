@@ -56,17 +56,29 @@ export type LabsPage = {
 
 type LabsResponse = LabsPage & { success: number | string; msg: string };
 
-export async function getLabsByLocation(location: {
-  latitude: number;
-  longitude: number;
-  pincode: string;
-}): Promise<LabsPage> {
+export async function getLabsByLocation(
+  location: {
+    latitude: number;
+    longitude: number;
+    pincode: string;
+  },
+  start?: number,
+  end?: number,
+  search?: string,
+): Promise<LabsPage> {
   const query = `lat=${encodeURIComponent(
     location.latitude,
   )}&lng=${encodeURIComponent(location.longitude)}&pincode=${encodeURIComponent(
     location.pincode,
   )}`;
-  const url = `${apiBaseUrl}/customer/labs/location?${query}`;
+  const pagination =
+    start !== undefined && end !== undefined
+      ? `&start=${start}&end=${end}`
+      : '';
+  const searchParam = search?.trim()
+    ? `&search=${encodeURIComponent(search.trim())}`
+    : '';
+  const url = `${apiBaseUrl}/customer/labs/location?${query}${pagination}${searchParam}`;
   console.log('[Labs location] Request URL:', url);
   const response = await apiRequest<LabsResponse>(url);
   if (Number(response.success) !== 1 || !Array.isArray(response.data)) {

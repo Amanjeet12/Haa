@@ -70,7 +70,7 @@ export function LocationSheet({
                 Choose your location
               </AppText>
               <AppText color={theme.colors.textMuted} style={styles.subtitle}>
-                Areas where Haa Health is available
+                Choose a saved location or search for an area
               </AppText>
             </View>
             <Pressable

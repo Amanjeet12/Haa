@@ -1,4 +1,5 @@
 import { formatINR } from '../utils/currency';
+import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
@@ -30,11 +31,12 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 
-import { ApiLab, getLabsByZone } from '../api/labs';
+import { ApiLab, getLabsByLocation } from '../api/labs';
+import { storageKeys } from '../config/app';
+import { SelectedPlace } from '../services/places';
 import { AppText } from '../components';
 import { Lab } from '../components/labs';
 import { readJson, writeJson } from '../storage/storage';
-import { useAppSelector } from '../store';
 import { useAppTheme } from '../theme';
 import { HomeStackParamList } from '../types/navigation';
 
@@ -42,6 +44,7 @@ type Props = NativeStackScreenProps<HomeStackParamList, 'Search'>;
 const RECENT_SEARCHES_KEY = '@haa/recent-lab-searches';
 
 function toLab(item: ApiLab): Lab {
+  console.log('toLab', item);
   const minimum = item.minimum_price_test;
   const specialties = [minimum?.test?.test_name, ...(minimum?.test?.tags ?? [])]
     .filter((value): value is string => Boolean(value))
@@ -98,7 +101,8 @@ function matchedTestForQuery(item: ApiLab, query: string) {
 export function SearchScreen({ navigation }: Props) {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const zone = useAppSelector(state => state.zones.selected);
+  const [location, setLocation] = useState<SelectedPlace | null>(null);
+  const [locationLoaded, setLocationLoaded] = useState(false);
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const requestId = useRef(0);
   const [query, setQuery] = useState('');
@@ -116,20 +120,55 @@ export function SearchScreen({ navigation }: Props) {
     return () => clearTimeout(timer);
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setLocationLoaded(false);
+      readJson<SelectedPlace>(storageKeys.selectedLocation)
+        .then(place => {
+          if (active) setLocation(place);
+        })
+        .catch(() => {
+          if (active) setLocation(null);
+        })
+        .finally(() => {
+          if (active) setLocationLoaded(true);
+        });
+      return () => {
+        active = false;
+        requestId.current += 1;
+      };
+    }, []),
+  );
+
+  const latitude = location?.latitude;
+  const longitude = location?.longitude;
+  const pincode = location?.pincode;
   useEffect(() => {
-    if (!zone || trimmedQuery.length < 2) {
-      requestId.current += 1;
+    const currentRequest = ++requestId.current;
+    if (
+      !locationLoaded ||
+      !pincode ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      trimmedQuery.length < 2
+    ) {
       setResults([]);
       setLoading(false);
       setError(null);
       return;
     }
+    setLoading(true);
+    setResults([]);
+    setError(null);
     const timer = setTimeout(async () => {
-      const currentRequest = ++requestId.current;
-      setLoading(true);
-      setError(null);
       try {
-        const page = await getLabsByZone(zone.zone_id, 0, 19, trimmedQuery);
+        const page = await getLabsByLocation(
+          { latitude: latitude!, longitude: longitude!, pincode },
+          0,
+          19,
+          trimmedQuery,
+        );
         if (currentRequest === requestId.current) setResults(page.data);
       } catch (caught) {
         if (currentRequest === requestId.current) {
@@ -142,8 +181,11 @@ export function SearchScreen({ navigation }: Props) {
         if (currentRequest === requestId.current) setLoading(false);
       }
     }, 350);
-    return () => clearTimeout(timer);
-  }, [trimmedQuery, zone]);
+    return () => {
+      clearTimeout(timer);
+      requestId.current += 1;
+    };
+  }, [trimmedQuery, latitude, longitude, pincode, locationLoaded]);
 
   const saveRecent = useCallback((value: string) => {
     const clean = value.trim();
@@ -303,7 +345,28 @@ export function SearchScreen({ navigation }: Props) {
             Type at least 2 characters to search.
           </AppText>
         </View>
-      ) : loading ? (
+      ) : locationLoaded &&
+        (!pincode ||
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude)) ? (
+        <View style={styles.center}>
+          <AppText style={styles.emptyTitle} weight="700">
+            Choose your location
+          </AppText>
+          <AppText color={theme.colors.textMuted} style={styles.emptyBody}>
+            Select a location to search nearby labs.
+          </AppText>
+          <Pressable onPress={() => navigation.navigate('CitySearch')}>
+            <AppText
+              color={theme.colors.primary}
+              style={styles.loadingText}
+              weight="700"
+            >
+              Choose location
+            </AppText>
+          </Pressable>
+        </View>
+      ) : loading || !locationLoaded ? (
         <View style={styles.center}>
           <ActivityIndicator color={theme.colors.primary} size="large" />
           <AppText color={theme.colors.textMuted} style={styles.loadingText}>

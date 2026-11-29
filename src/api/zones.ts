@@ -36,17 +36,9 @@ type ZonesResponse = {
   };
 };
 
-export async function getCustomerZones(coordinates?: {
-  lat: number;
-  lng: number;
-}) {
-  const query = coordinates
-    ? `?lat=${encodeURIComponent(coordinates.lat)}&lng=${encodeURIComponent(
-        coordinates.lng,
-      )}`
-    : '';
+export async function getCustomerZones() {
   const response = await apiRequest<ZonesResponse>(
-    `${apiBaseUrl}/customer/zones${query}`,
+    `${apiBaseUrl}/customer/zones`,
   );
 
   if (Number(response.success) !== 1 || !Array.isArray(response.data)) {

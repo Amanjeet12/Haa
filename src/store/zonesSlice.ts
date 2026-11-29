@@ -20,13 +20,10 @@ const initialState: ZonesState = {
 
 export const fetchZones = createAsyncThunk(
   'zones/fetch',
-  async (
-    coordinates: { lat: number; lng: number } | undefined,
-    { rejectWithValue },
-  ) => {
+  async (_arg: void, { rejectWithValue }) => {
     try {
       const [items, storedZoneId] = await Promise.all([
-        getCustomerZones(coordinates),
+        getCustomerZones(),
         readJson<number>(storageKeys.selectedZoneId),
       ]);
       const coordinateZone = items.find(item => item.is_coordinate_in_zone);

@@ -1,5 +1,12 @@
+import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -12,8 +19,15 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 
-import { getLabsByZone, LabsPage } from '../api/labs';
-import { zoneAvailabilityLabel } from '../api/zones';
+import { getLabsByLocation, LabsPage } from '../api/labs';
+import { storageKeys } from '../config/app';
+import { readJson } from '../storage/storage';
+import { SelectedPlace } from '../services/places';
+import {
+  locationName,
+  readRecentLocations,
+  selectLocation,
+} from '../services/selectedLocation';
 import { AppText } from '../components';
 import {
   Lab,
@@ -25,8 +39,7 @@ import {
   LabsHeader,
   LocationSheet,
 } from '../components/labs';
-import { useAppDispatch, useAppSelector } from '../store';
-import { fetchZones, setSelectedZone } from '../store/zonesSlice';
+import { useAppDispatch } from '../store';
 import { useAppTheme } from '../theme';
 import { HomeStackParamList } from '../types/navigation';
 import { toLab } from '../components/labs/toLab';
@@ -37,10 +50,13 @@ export function LabsScreen({ navigation }: Props) {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
-  const zones = useAppSelector(state => state.zones.items);
-  const selectedZone = useAppSelector(state => state.zones.selected);
-  const zonesStatus = useAppSelector(state => state.zones.status);
-  const locationsError = useAppSelector(state => state.zones.error);
+  const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(
+    null,
+  );
+  const [recentPlaces, setRecentPlaces] = useState<SelectedPlace[]>([]);
+  const [locationsLoading, setLocationsLoading] = useState(false);
+  const [locationsError, setLocationsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [query, setQuery] = useState('');
   const [certification, setCertification] = useState('All labs');
   const [locationOpen, setLocationOpen] = useState(false);
@@ -53,61 +69,116 @@ export function LabsScreen({ navigation }: Props) {
   const [pageMeta, setPageMeta] = useState<LabsPage['meta'] | null>(null);
   const [labsLoading, setLabsLoading] = useState(false);
   const [moreLoading, setMoreLoading] = useState(false);
+  const requestVersion = useRef(0);
   const [labsError, setLabsError] = useState<string | null>(null);
 
   const locations = useMemo<LabLocation[]>(
     () =>
-      zones.map(zone => ({
-        id: zone.zone_id,
-        name: zone.zone_name,
-        detail: `Haa Health service zone #${zone.zone_id}`,
-        availability: zoneAvailabilityLabel(zone),
+      recentPlaces.slice(0, 3).map((place, index) => ({
+        id: index,
+        name: locationName(place),
+        detail: place.address,
+        availability: 'Saved location',
       })),
-    [zones],
+    [recentPlaces],
   );
-  const location = selectedZone?.zone_name ?? 'Choose your location';
-  const locationsLoading = zonesStatus === 'idle' || zonesStatus === 'loading';
+  const location = selectedPlace
+    ? locationName(selectedPlace)
+    : 'Choose your location';
   const appliedCount =
     Number(advancedFilters.sort !== 'none') +
     Number(advancedFilters.price !== 'all');
 
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setLocationsLoading(true);
+      Promise.all([
+        readJson<SelectedPlace>(storageKeys.selectedLocation),
+        readRecentLocations(),
+      ])
+        .then(([place, recent]) => {
+          if (active) {
+            setSelectedPlace(place);
+            setRecentPlaces(recent);
+            setLocationsError(null);
+          }
+        })
+        .catch(() => {
+          if (active) setLocationsError('Could not load saved locations.');
+        })
+        .finally(() => {
+          if (active) setLocationsLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+      // Reload saved locations when retry is pressed.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [reloadKey]),
+  );
 
-  console.log("Labs:", labs);
-
-  const loadFirstPage = useCallback(async () => {
-    if (!selectedZone) return;
-    setLabsLoading(true);
+  const latitude = selectedPlace?.latitude;
+  const longitude = selectedPlace?.longitude;
+  const pincode = selectedPlace?.pincode;
+  useEffect(() => {
+    let active = true;
+    requestVersion.current += 1;
+    setMoreLoading(false);
+    setLabs([]);
+    setPageMeta(null);
     setLabsError(null);
-    try {
-      const page = await getLabsByZone(selectedZone.zone_id);
-      setLabs(page.data.map(toLab));
-      setPageMeta(page.meta);
-    } catch (error) {
-      setLabs([]);
-      setLabsError(
-        error instanceof Error ? error.message : 'Unable to load labs.',
-      );
-    } finally {
+    if (!pincode || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       setLabsLoading(false);
+      return () => {
+        active = false;
+      };
     }
-  }, [selectedZone]);
+    setLabsLoading(true);
+    getLabsByLocation({ latitude: latitude!, longitude: longitude!, pincode })
+      .then(page => {
+        if (active) {
+          setLabs(page.data.map(toLab));
+          setPageMeta(page.meta);
+        }
+      })
+      .catch(error => {
+        if (active)
+          setLabsError(
+            error instanceof Error ? error.message : 'Unable to load labs.',
+          );
+      })
+      .finally(() => {
+        if (active) setLabsLoading(false);
+      });
+    return () => {
+      active = false;
+      requestVersion.current += 1;
+    };
+  }, [latitude, longitude, pincode, reloadKey]);
 
+  const loadFirstPage = useCallback(() => setReloadKey(value => value + 1), []);
   const loadMore = useCallback(async () => {
     if (
-      !selectedZone ||
+      !pincode ||
+      latitude === undefined ||
+      longitude === undefined ||
+      labsLoading ||
+      moreLoading ||
       !pageMeta?.hasMore ||
       pageMeta.nextStart === null ||
-      pageMeta.nextEnd === null ||
-      moreLoading
+      pageMeta.nextEnd === null
     )
       return;
+    const version = requestVersion.current;
     setMoreLoading(true);
     try {
-      const page = await getLabsByZone(
-        selectedZone.zone_id,
+      const page = await getLabsByLocation(
+        { latitude, longitude, pincode },
         pageMeta.nextStart,
         pageMeta.nextEnd,
       );
+      if (version !== requestVersion.current) return;
       setLabs(current => {
         const known = new Set(current.map(item => item.id));
         return [
@@ -116,18 +187,12 @@ export function LabsScreen({ navigation }: Props) {
         ];
       });
       setPageMeta(page.meta);
+    } catch {
+      // Keep the current results if the next page cannot be loaded.
     } finally {
-      setMoreLoading(false);
+      if (version === requestVersion.current) setMoreLoading(false);
     }
-  }, [moreLoading, pageMeta, selectedZone]);
-
-  useEffect(() => {
-    if (zonesStatus === 'idle') dispatch(fetchZones());
-  }, [dispatch, zonesStatus]);
-  useEffect(() => {
-    loadFirstPage();
-  }, [loadFirstPage]);
-
+  }, [latitude, longitude, pincode, labsLoading, moreLoading, pageMeta]);
   const visibleLabs = useMemo(
     () =>
       labs
@@ -158,10 +223,23 @@ export function LabsScreen({ navigation }: Props) {
     [advancedFilters, certification, labs, query],
   );
 
-  const chooseLocation = (item: LabLocation) => {
-    const zone = zones.find(candidate => candidate.zone_id === item.id);
-    if (zone) dispatch(setSelectedZone(zone));
-    setLocationOpen(false);
+  const chooseLocation = async (item: LabLocation) => {
+    const place = recentPlaces[item.id];
+    if (!place) return;
+    setLocationsLoading(true);
+    try {
+      const selected = await selectLocation(dispatch, place);
+      setSelectedPlace(selected);
+      setRecentPlaces(await readRecentLocations());
+      setLocationsError(null);
+      setLocationOpen(false);
+    } catch (error) {
+      setLocationsError(
+        error instanceof Error ? error.message : 'Could not select location.',
+      );
+    } finally {
+      setLocationsLoading(false);
+    }
   };
   const applyFilters = (value: LabFilterValues) => {
     setAdvancedFilters(value);
@@ -246,16 +324,6 @@ export function LabsScreen({ navigation }: Props) {
               </AppText>
             </View>
           }
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <AppText style={styles.emptyTitle} weight="700">
-                No labs found
-              </AppText>
-              <AppText color={theme.colors.textMuted} style={styles.emptyText}>
-                Try a different lab name or filter.
-              </AppText>
-            </View>
-          }
           ListFooterComponent={
             moreLoading ? (
               <ActivityIndicator
@@ -263,6 +331,18 @@ export function LabsScreen({ navigation }: Props) {
                 style={styles.moreLoader}
               />
             ) : undefined
+          }
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <AppText style={styles.emptyTitle} weight="700">
+                {selectedPlace ? 'No labs found' : 'Choose your location'}
+              </AppText>
+              <AppText color={theme.colors.textMuted} style={styles.emptyText}>
+                {selectedPlace
+                  ? 'Try a different lab name or filter.'
+                  : 'Select a location to see labs nearby.'}
+              </AppText>
+            </View>
           }
         />
       )}
@@ -277,7 +357,7 @@ export function LabsScreen({ navigation }: Props) {
           setLocationOpen(false);
           navigation.navigate('CitySearch');
         }}
-        onRetry={() => dispatch(fetchZones())}
+        onRetry={loadFirstPage}
         onSelect={chooseLocation}
       />
       <LabFilterSheet
