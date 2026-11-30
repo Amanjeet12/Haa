@@ -18,9 +18,18 @@ import {
   View,
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { createSupportTicket, uploadSupportPhoto } from '../api/support';
+import {
+  createSupportTicket,
+  uploadSupportFile,
+  uploadSupportPhoto,
+} from '../api/support';
+import {
+  clearUploadedActivityLog,
+  getActivityLog,
+} from '../services/activityLog';
 import { CustomerBooking, getCustomerBookings } from '../api/bookings';
 import { AppText } from '../components';
 import { useAppSelector } from '../store';
@@ -44,6 +53,9 @@ const priorities = ['low', 'medium', 'high'];
 export function SupportCreateScreen({ navigation, route }: Props) {
   const { theme } = useAppTheme();
   const token = useAppSelector(state => state.auth.session?.token);
+  const customerId = useAppSelector(
+    state => state.auth.session?.customer.customer_id,
+  );
   const [type, setType] = useState(types[0]);
   const [priority, setPriority] = useState('medium');
   const [subject, setSubject] = useState('');
@@ -91,7 +103,7 @@ export function SupportCreateScreen({ navigation, route }: Props) {
   };
 
   const submit = async () => {
-    if (!token) return;
+    if (!token || customerId == null) return;
     if (!subject.trim() || !description.trim() || !message.trim()) {
       setError('Enter a subject, description and message.');
       return;
@@ -100,6 +112,27 @@ export function SupportCreateScreen({ navigation, route }: Props) {
     setError(null);
     try {
       const remoteUrl = photo ? await uploadSupportPhoto(token, photo) : null;
+      const snapshot = await getActivityLog();
+      if (!snapshot)
+        throw new Error(
+          'Could not prepare the activity log. Please try again.',
+        );
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const fileName = `activity-${customerId}-${timestamp}.txt`;
+      const path = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
+      let logUrl: string;
+      try {
+        await ReactNativeBlobUtil.fs.writeFile(path, snapshot, 'utf8');
+        logUrl = await uploadSupportFile(token, {
+          uri: `file://${path}`,
+          type: 'text/plain',
+          fileName,
+        });
+      } finally {
+        if (await ReactNativeBlobUtil.fs.exists(path)) {
+          await ReactNativeBlobUtil.fs.unlink(path).catch(() => undefined);
+        }
+      }
       await createSupportTicket(token, {
         type,
         subject,
@@ -107,10 +140,12 @@ export function SupportCreateScreen({ navigation, route }: Props) {
         priority,
         message,
         bookingOrderId,
+        activityLog: { remoteUrl: logUrl, fileName },
         photo: remoteUrl
           ? { remoteUrl, type: photo?.type, fileName: photo?.fileName }
           : null,
       });
+      await clearUploadedActivityLog(snapshot).catch(() => false);
       navigation.goBack();
     } catch (submitError) {
       setError(

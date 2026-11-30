@@ -2,11 +2,13 @@ import {
   DarkTheme as NavigationDarkTheme,
   DefaultTheme as NavigationLightTheme,
   NavigationContainer,
+  useNavigationContainerRef,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { logNavigation } from '../services/activityLog';
 import { LocationScreen } from '../screens/LocationScreen';
 import { LoginScreen } from '../screens/LoginScreen';
 import { OnboardingScreen } from '../screens/OnboardingScreen';
@@ -34,6 +36,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export function RootNavigator() {
   const { theme } = useAppTheme();
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
+  const lastScreen = useRef<string | undefined>(undefined);
   const dispatch = useAppDispatch();
   const { loggedOut, session, status } = useAppSelector(state => state.auth);
 
@@ -85,7 +89,24 @@ export function RootNavigator() {
   }
 
   return (
-    <NavigationContainer theme={navigationTheme}>
+    <NavigationContainer
+      theme={navigationTheme}
+      ref={navigationRef}
+      onReady={() => {
+        const screen = navigationRef.getCurrentRoute()?.name;
+        if (screen) {
+          lastScreen.current = screen;
+          logNavigation(screen);
+        }
+      }}
+      onStateChange={() => {
+        const screen = navigationRef.getCurrentRoute()?.name;
+        if (screen && screen !== lastScreen.current) {
+          lastScreen.current = screen;
+          logNavigation(screen);
+        }
+      }}
+    >
       <Stack.Navigator
         key={
           session

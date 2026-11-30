@@ -1,3 +1,4 @@
+import { logRoute } from '../services/activityLog';
 import { formatINR } from '../utils/currency';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
@@ -125,10 +126,15 @@ export function BookingDetailsScreen({ navigation, route }: Props) {
               fileCache: true,
               path: `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`,
             };
-      const response = await ReactNativeBlobUtil.config(config).fetch(
-        'GET',
-        url,
-      );
+      let response;
+      logRoute('GET', url, 'started');
+      try {
+        response = await ReactNativeBlobUtil.config(config).fetch('GET', url);
+        logRoute('GET', url, String(response.info().status));
+      } catch (error) {
+        logRoute('GET', url, 'failed');
+        throw error;
+      }
       Alert.alert(
         'Report downloaded',
         Platform.OS === 'android'

@@ -10,6 +10,9 @@ import { store } from './src/store';
 import { usePushNotifications } from './src/services/usePushNotifications';
 import { UpdateAppModal } from './src/components/UpdateAppModal';
 import { SessionExpiredModal } from './src/components/SessionExpiredModal';
+import { startActivityLogging } from './src/services/activityLog';
+
+startActivityLogging();
 
 function AppContent() {
   usePushNotifications();

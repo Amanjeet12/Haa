@@ -46,6 +46,7 @@ export type SupportRequestInput = {
   message: string;
   bookingOrderId?: string;
   photo?: { remoteUrl: string; type?: string; fileName?: string } | null;
+  activityLog?: { remoteUrl: string; fileName: string };
 };
 
 type SupportMutationResponse = {
@@ -86,16 +87,28 @@ export async function createSupportTicket(
     priority: input.priority,
     photo: photo?.remoteUrl || null,
     text: input.message.trim(),
-    attachments: photo?.remoteUrl
-      ? [
-          {
-            type: 'image',
-            url: photo.remoteUrl,
-            mime_type: photo.type || 'image/jpeg',
-            name: photo.fileName || 'support-image.jpg',
-          },
-        ]
-      : [],
+    attachments: [
+      ...(photo?.remoteUrl
+        ? [
+            {
+              type: 'image',
+              url: photo.remoteUrl,
+              mime_type: photo.type || 'image/jpeg',
+              name: photo.fileName || 'support-image.jpg',
+            },
+          ]
+        : []),
+      ...(input.activityLog
+        ? [
+            {
+              type: 'file',
+              url: input.activityLog.remoteUrl,
+              mime_type: 'text/plain',
+              name: input.activityLog.fileName,
+            },
+          ]
+        : []),
+    ],
     meta: {
       source: 'customer_app',
       device: Platform.OS,
@@ -151,15 +164,15 @@ export async function replyToSupportTicket(
   return response.data;
 }
 
-export async function uploadSupportPhoto(
+export async function uploadSupportFile(
   token: string,
   file: { uri: string; type?: string; fileName?: string },
 ) {
   const body = new FormData();
   body.append('file', {
     uri: file.uri,
-    type: file.type ?? 'image/jpeg',
-    name: file.fileName ?? `support-${Date.now()}.jpg`,
+    type: file.type ?? 'application/octet-stream',
+    name: file.fileName ?? `support-${Date.now()}`,
   } as unknown as Blob);
   const response = await apiRequest<UploadResponse>(`${apiBaseUrl}/upload`, {
     method: 'POST',
@@ -176,7 +189,21 @@ export async function uploadSupportPhoto(
     response.url ??
     response.location ??
     response.fileUrl;
-  if (!url)
-    throw new Error(response.msg || 'Image upload did not return a URL.');
+  if (
+    (response.success !== undefined && Number(response.success) !== 1) ||
+    !url
+  )
+    throw new Error(response.msg || 'File upload did not return a URL.');
   return url;
+}
+
+export function uploadSupportPhoto(
+  token: string,
+  file: { uri: string; type?: string; fileName?: string },
+) {
+  return uploadSupportFile(token, {
+    ...file,
+    type: file.type ?? 'image/jpeg',
+    fileName: file.fileName ?? `support-${Date.now()}.jpg`,
+  });
 }

@@ -3,6 +3,7 @@ import Toast from 'react-native-toast-message';
 
 import { appConfig } from '../config/app';
 import { notifySessionExpired } from './sessionExpiry';
+import { logRoute } from '../services/activityLog';
 
 let lastOfflineNoticeAt = 0;
 
@@ -44,6 +45,7 @@ export async function apiRequest<T>(
     networkState.isConnected === false ||
     networkState.isInternetReachable === false
   ) {
+    logRoute(options.method ?? 'GET', url, 'offline');
     showOfflineNotice();
     throw new ApiError('No internet connection.', 0);
   }
