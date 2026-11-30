@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "313752143913",
+    "project_id": "haa-health-network",
+    "storage_bucket": "haa-health-network.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:313752143913:android:b3a6590efa9cfb6f3e3438",
+        "android_client_info": {
+          "package_name": "com.haa_health"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB0DFjCZa_Ka2gWIzGCCOF-gRffl5wnQ6k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

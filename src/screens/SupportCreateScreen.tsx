@@ -31,6 +31,7 @@ import {
   getActivityLog,
 } from '../services/activityLog';
 import { CustomerBooking, getCustomerBookings } from '../api/bookings';
+import { getFamilyMembers } from '../api/familyMembers';
 import { AppText } from '../components';
 import { useAppSelector } from '../store';
 import { useAppTheme } from '../theme';
@@ -55,6 +56,9 @@ export function SupportCreateScreen({ navigation, route }: Props) {
   const token = useAppSelector(state => state.auth.session?.token);
   const customerId = useAppSelector(
     state => state.auth.session?.customer.customer_id,
+  );
+  const customerName = useAppSelector(
+    state => state.auth.session?.customer.name,
   );
   const [type, setType] = useState(types[0]);
   const [priority, setPriority] = useState('medium');
@@ -117,12 +121,29 @@ export function SupportCreateScreen({ navigation, route }: Props) {
         throw new Error(
           'Could not prepare the activity log. Please try again.',
         );
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const fileName = `activity-${customerId}-${timestamp}.txt`;
+      const now = new Date();
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+        now.getDate(),
+      )}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(
+        now.getSeconds(),
+      )}-${String(now.getMilliseconds()).padStart(3, '0')}`;
+      const members = await getFamilyMembers(token).catch(() => []);
+      const selfName = members.find(
+        member => member.relation.trim().toLowerCase() === 'self',
+      )?.name;
+      const safeName = (selfName?.trim() || customerName)
+        ?.trim()
+        .replace(/[^\p{L}\p{N}]+/gu, '-')
+        .replace(/^-+|-+$/g, '');
+      const fileName = `activity-${
+        safeName || `customer-${customerId}`
+      }-${timestamp}.txt`;
       const path = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
       let logUrl: string;
       try {
         await ReactNativeBlobUtil.fs.writeFile(path, snapshot, 'utf8');
+        console.log('Uploading support activity log:', fileName);
         logUrl = await uploadSupportFile(token, {
           uri: `file://${path}`,
           type: 'text/plain',
