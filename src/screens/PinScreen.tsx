@@ -2,7 +2,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import LockKeyhole from 'lucide-react-native/icons/lock-keyhole';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Toast from 'react-native-toast-message';
 
@@ -11,6 +11,7 @@ import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
 import { clearAuthError, signIn } from '../store/authSlice';
 import { useAppDispatch, useAppSelector } from '../store';
+import { trackAppEvent } from '../services/analytics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Pin'>;
 
@@ -21,6 +22,15 @@ export function PinScreen({ navigation, route }: Props) {
   const otpInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const submittingRef = useRef(false);
   const [otp, setOtp] = useState('');
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   const continueWithOtp = async (code = otp) => {
     if (submittingRef.current || status === 'loading') {
@@ -32,6 +42,7 @@ export function PinScreen({ navigation, route }: Props) {
       Keyboard.dismiss();
       try {
         await dispatch(signIn({ phone: route.params.phone, otp: code })).unwrap();
+        trackAppEvent('login_completed');
       } catch (verificationError) {
         const message =
           typeof verificationError === 'string'
@@ -54,7 +65,7 @@ export function PinScreen({ navigation, route }: Props) {
   };
 
   return (
-    <AuthScaffold>
+    <AuthScaffold preserveContentPosition>
       <HaaLogo />
 
       <View style={styles.spacerTop} />
@@ -182,13 +193,13 @@ export function PinScreen({ navigation, route }: Props) {
           loading={status === 'loading'}
           onPress={() => void continueWithOtp()}
         />
-        <AppButton
+        {!keyboardVisible && <AppButton
           fullWidth
           icon={<ArrowLeft color={theme.colors.text} size={17} />}
           label="Back to login"
           onPress={() => navigation.replace('Login')}
           variant="secondary"
-        />
+        />}
       </View>
     </AuthScaffold>
   );
@@ -196,8 +207,7 @@ export function PinScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   spacerTop: {
-    flex: 0.25,
-    minHeight: 0,
+    height: 70,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -262,7 +272,7 @@ const styles = StyleSheet.create({
   error: { marginTop: 12 },
   spacerBottom: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 20,
   },
   actions: {
     gap: 10,

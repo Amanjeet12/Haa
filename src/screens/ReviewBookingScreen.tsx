@@ -44,6 +44,7 @@ import {
 } from '../services/externalLabSlots';
 import { fastingLabel } from '../api/labTests';
 import { createBooking } from '../api/bookings';
+import { trackAppEvent } from '../services/analytics';
 import { getRecommendedLabs, RecommendedLab } from '../api/recommendedLabs';
 import {
   getFamilyMembers,
@@ -511,6 +512,13 @@ export function ReviewBookingScreen({ navigation }: Props) {
             contact: customer.phone,
           },
           theme: { color: theme.colors.primary },
+        });
+        cart.items.forEach(({ labTest }) => {
+          trackAppEvent('test_payment_completed', {
+            lab_id: String(labTest.lab_id),
+            test_id: String(labTest.test_id),
+            lab_test_id: String(labTest.lab_test_id),
+          });
         });
         dispatch(clearCart());
         navigation.replace('BookingSuccess', {
@@ -1042,7 +1050,7 @@ export function ReviewBookingScreen({ navigation }: Props) {
             <StepCard
               number="02"
               title="Email address"
-              subtitle="Required for your external lab booking"
+              subtitle="Email is Mandatory for this Booking"
             >
               <TextInput
                 accessibilityLabel="Email address"

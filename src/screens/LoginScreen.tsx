@@ -2,7 +2,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import LockKeyhole from 'lucide-react-native/icons/lock-keyhole';
 import ShoppingBag from 'lucide-react-native/icons/shopping-bag';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, TextInput, View } from 'react-native';
 import Toast from 'react-native-toast-message';
 
@@ -11,6 +11,7 @@ import { ApiError } from '../api/client';
 import { AppButton, AppText, AuthScaffold, HaaLogo } from '../components';
 import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
+import { trackAppEvent } from '../services/analytics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
 
@@ -29,6 +30,15 @@ export function LoginScreen({ navigation }: Props) {
   const phoneInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const [phone, setPhone] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const phoneDigits = phone.replace(/\D/g, '');
   const isValid = phoneDigits.length === 10;
 
@@ -56,6 +66,7 @@ export function LoginScreen({ navigation }: Props) {
         );
         return;
       }
+      trackAppEvent('otp_sent');
       navigation.navigate('Pin', { phone: phoneDigits });
     } catch (error) {
       if (error instanceof ApiError && error.status === 0) return;
@@ -77,7 +88,7 @@ export function LoginScreen({ navigation }: Props) {
   };
 
   return (
-    <AuthScaffold>
+    <AuthScaffold preserveContentPosition>
       <HaaLogo />
 
       <View style={styles.spacerTop} />
@@ -176,7 +187,7 @@ export function LoginScreen({ navigation }: Props) {
           loading={sendingOtp}
           onPress={continueSecurely}
         />
-        {!openedFromApp && (
+        {!openedFromApp && !keyboardVisible && (
           <AppButton
             fullWidth
             label="Keep browsing as guest"
@@ -184,13 +195,13 @@ export function LoginScreen({ navigation }: Props) {
             variant="secondary"
           />
         )}
-        <AppText
+        {!keyboardVisible && <AppText
           variant="caption"
           color={theme.colors.textMuted}
           style={styles.legal}
         >
           By continuing, you agree to HAA Health’s Terms and Privacy Policy.
-        </AppText>
+        </AppText>}
       </View>
     </AuthScaffold>
   );
@@ -198,8 +209,7 @@ export function LoginScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   spacerTop: {
-    flex: 0.32,
-    minHeight: 0,
+    height: 70,
   },
   form: {
     gap: 10,
@@ -255,7 +265,7 @@ const styles = StyleSheet.create({
   },
   spacerBottom: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 20,
   },
   actions: {
     gap: 10,

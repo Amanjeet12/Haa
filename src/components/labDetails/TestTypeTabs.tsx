@@ -39,7 +39,7 @@ export function TestTypeTabs({
         },
       ]}
     >
-      {tabs.map(tab => {
+      {tabs.filter(tab => tab.key !== 'individual_test' || individualCount !== 0).map(tab => {
         const active = value === tab.key;
         return (
           <Pressable

@@ -7,6 +7,7 @@ import { images } from '../assets/images';
 import { AppButton, AppText, AuthScaffold, HaaLogo } from '../components';
 import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
+import { trackAppEvent } from '../services/analytics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Onboarding'>;
 
@@ -68,12 +69,18 @@ export function OnboardingScreen({ navigation }: Props) {
           icon={<ArrowRight color={theme.colors.onPrimary} size={17} />}
           iconPosition="end"
           label="Get started"
-          onPress={() => navigation.navigate('Location')}
+          onPress={() => {
+            trackAppEvent('onboarding_started');
+            navigation.navigate('Location');
+          }}
         />
         <AppButton
           fullWidth
           label="Browse labs as guest"
-          onPress={() => navigation.replace('Home')}
+          onPress={() => {
+            trackAppEvent('onboarding_guest_selected');
+            navigation.replace('Home');
+          }}
           variant="secondary"
         />
       </View>

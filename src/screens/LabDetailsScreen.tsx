@@ -14,6 +14,7 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Pressable,
   StyleSheet,
   TextInput,
@@ -35,6 +36,7 @@ import {
 } from '../components/labDetails';
 import { useAppTheme } from '../theme';
 import { HomeStackParamList } from '../types/navigation';
+import { trackAppEvent } from '../services/analytics';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
   addTestToCart,
@@ -50,6 +52,9 @@ export function LabDetailsScreen({ navigation, route }: Props) {
   const cart = useAppSelector(state => state.cart);
   const insets = useSafeAreaInsets();
   const { lab, highlightTest } = route.params;
+  useEffect(() => {
+    trackAppEvent('lab_opened', { lab_id: String(lab.id) });
+  }, [lab.id]);
   const listRef = useRef<FlatList<LabTestItem>>(null);
   const hasAutoScrolledRef = useRef(false);
   const triedAlternateTypeRef = useRef(false);
@@ -63,6 +68,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
   const [items, setItems] = useState<LabTestItem[]>([]);
   const [meta, setMeta] = useState<LabsPage['meta'] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadedType, setLoadedType] = useState<LabTestType | null>(null);
   const [moreLoading, setMoreLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [totals, setTotals] = useState<Record<LabTestType, number | null>>({
@@ -90,6 +96,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
           : 'Unable to load tests.',
       );
     } finally {
+      setLoadedType(type);
       setLoading(false);
     }
   }, [lab.id, type]);
@@ -136,6 +143,21 @@ export function LabDetailsScreen({ navigation, route }: Props) {
       )
       .catch(() => undefined);
   }, [lab.id]);
+  useEffect(() => {
+    if (highlightTest?.testType !== 'health_package') return;
+    getLabTests(Number(lab.id), 'individual_test')
+      .then(response => setTotals(current => ({
+        ...current,
+        individual_test: response.meta.total,
+      })))
+      .catch(() => undefined);
+  }, [lab.id, highlightTest?.testType]);
+  useEffect(() => {
+    if (totals.individual_test === 0 && type === 'individual_test') {
+      setQuery('');
+      setType('health_package');
+    }
+  }, [totals.individual_test, type]);
   const visibleItems = useMemo(() => {
     const value = query.trim().toLowerCase();
     return value
@@ -176,6 +198,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
       !highlightTest ||
       hasAutoScrolledRef.current ||
       loading ||
+      loadedType !== type ||
       moreLoading
     ) {
       return;
@@ -217,6 +240,8 @@ export function LabDetailsScreen({ navigation, route }: Props) {
     listReady,
     loadMore,
     loading,
+    loadedType,
+    type,
     meta?.hasMore,
     moreLoading,
     visibleItems,
@@ -266,6 +291,11 @@ export function LabDetailsScreen({ navigation, route }: Props) {
     }
     const add = () => {
       dispatch(addTestToCart({ labName: lab.name, test }));
+      trackAppEvent('test_added_to_cart', {
+        lab_id: String(test.lab_id),
+        test_id: String(test.test_id),
+        lab_test_id: String(test.lab_test_id),
+      });
       setSelectedTest(null);
     };
     if (cart.labId !== null && cart.labId !== test.lab_id) {
@@ -285,6 +315,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
       edges={['top']}
       style={[styles.safe, { backgroundColor: theme.colors.background }]}
     >
+      <KeyboardAvoidingView behavior="padding" style={styles.safe}>
       <FlatList
         ref={listRef}
         data={visibleItems}
@@ -295,7 +326,14 @@ export function LabDetailsScreen({ navigation, route }: Props) {
               item={item}
               selected={isSelectedForTarget(item.lab_test_id)}
               highlighted={highlightedLabTestId === item.lab_test_id}
-              onPress={() => setSelectedTest(item)}
+              onPress={() => {
+                trackAppEvent('test_opened', {
+                  lab_id: String(item.lab_id),
+                  test_id: String(item.test_id),
+                  lab_test_id: String(item.lab_test_id),
+                });
+                setSelectedTest(item);
+              }}
               onBook={() => addToCart(item)}
             />
           </View>
@@ -335,12 +373,14 @@ export function LabDetailsScreen({ navigation, route }: Props) {
                 Book one standalone diagnostic test, or choose a broader health
                 package containing multiple tests.
               </AppText>
-              <TestTypeTabs
-                value={type}
-                individualCount={totals.individual_test}
-                packageCount={totals.health_package}
-                onChange={setType}
-              />
+              {!loading && loadedType === type && !(type === 'individual_test' && totals.individual_test === 0) && (
+                <TestTypeTabs
+                  value={type}
+                  individualCount={totals.individual_test}
+                  packageCount={totals.health_package}
+                  onChange={setType}
+                />
+              )}
               <View
                 style={[
                   styles.search,
@@ -527,6 +567,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
           </Pressable>
         </View>
       )}
+      </KeyboardAvoidingView>
       <TestDetailsSheet
         item={selectedTest}
         lab={lab}

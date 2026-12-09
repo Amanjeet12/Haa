@@ -7,7 +7,7 @@ import Search from 'lucide-react-native/icons/search';
 import ShoppingBasket from 'lucide-react-native/icons/shopping-basket';
 import Zap from 'lucide-react-native/icons/zap';
 import X from 'lucide-react-native/icons/x';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -18,6 +18,7 @@ import {
   AppState,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -86,6 +87,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const [labLocation, setLabLocation] = useState<SelectedPlace | null>(null);
   const [locationLoaded, setLocationLoaded] = useState(false);
   const [areaLabs, setAreaLabs] = useState<ApiLab[]>([]);
+  const [checkedLabLocation, setCheckedLabLocation] = useState<SelectedPlace | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const labRequestId = useRef(0);
   const [pendingReview, setPendingReview] =
     useState<PendingBookingReview | null>(null);
   const reviewToShow = useMemo(
@@ -148,12 +152,13 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
     accreditedLabCount === null
       ? Boolean(selectedZone?.has_active_labs)
       : accreditedLabCount > 0;
+  const checkingLocation = locationBusy || !locationLoaded || Boolean(
+    labLocation?.pincode && checkedLabLocation !== labLocation,
+  );
   const unserviceableLocation = Boolean(
-    selectedZone &&
-      !labsAvailable &&
+    !checkingLocation && !labCountError && accreditedLabCount === 0 && selectedZone &&
       !selectedZone.has_zone_based_quick_delivery_vendor,
   );
-  const showGlobalStoreHero = Boolean(selectedZone && !quickCommerceAvailable);
   const showGlobalStoreCare = Boolean(selectedZone && !labsAvailable);
 
   const loadZones = useCallback(() => {
@@ -198,7 +203,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
     let active = true;
     readJson<SelectedPlace>(storageKeys.selectedLocation)
       .then(location => {
-        if (active) setLabLocation(location);
+        if (active) setLabLocation(current =>
+          JSON.stringify(current) === JSON.stringify(location) ? current : location,
+        );
       })
       .catch(() => {
         if (active) setLabLocation(null);
@@ -214,6 +221,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   useEffect(() => {
     let active = true;
 
+    const requestId = ++labRequestId.current;
     if (
       !labLocation?.pincode ||
       !Number.isFinite(labLocation.latitude) ||
@@ -239,15 +247,17 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         if (!Number.isInteger(page.meta?.total) || page.meta.total < 0) {
           throw new Error('Invalid lab total');
         }
-        if (active) {
+        if (active && requestId === labRequestId.current) {
           setAccreditedLabCount(page.meta.total);
           setAreaLabs(page.data.slice(0, 5));
+          setCheckedLabLocation(labLocation);
         }
       })
       .catch(() => {
-        if (active) {
+        if (active && requestId === labRequestId.current) {
           setLabCountError(true);
           setAreaLabs([]);
+          setCheckedLabLocation(labLocation);
         }
       });
 
@@ -255,6 +265,43 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
       active = false;
     };
   }, [labLocation]);
+
+  const onRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    const requestId = ++labRequestId.current;
+    const tasks: Promise<unknown>[] = [
+      Promise.resolve(dispatch(fetchZones())),
+      getEcommerceEnabled().then(setEcommerceEnabled),
+      getBlogs().then(setBlogs),
+    ];
+    if (token) {
+      tasks.push(getLastPendingBookingReview(token).then(setPendingReview));
+    }
+    if (
+      labLocation?.pincode &&
+      Number.isFinite(labLocation.latitude) &&
+      Number.isFinite(labLocation.longitude)
+    ) {
+      tasks.push(getLabsByLocation({
+        latitude: labLocation.latitude,
+        longitude: labLocation.longitude,
+        pincode: labLocation.pincode,
+      }).then(page => {
+        if (!Number.isInteger(page.meta?.total) || page.meta.total < 0) {
+          throw new Error('Invalid lab total');
+        }
+        if (requestId === labRequestId.current) {
+          setAccreditedLabCount(page.meta.total);
+          setAreaLabs(page.data.slice(0, 5));
+          setLabCountError(false);
+          setCheckedLabLocation(labLocation);
+        }
+      }));
+    }
+    await Promise.allSettled(tasks);
+    setRefreshing(false);
+  }, [dispatch, labLocation, refreshing, token]);
 
   const currentLabCount = accreditedLabCount;
   const currentLabCountError = labCountError;
@@ -324,6 +371,16 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         <Screen
           backgroundColor="transparent"
           contentContainerStyle={styles.content}
+          scrollProps={{
+            refreshControl: (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[theme.colors.primary]}
+                tintColor={theme.colors.primary}
+              />
+            ),
+          }}
         >
           <BottomTabHeader />
 
@@ -376,7 +433,14 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
             <ChevronDown color={theme.colors.textMuted} size={18} />
           </Pressable>
 
-          {unserviceableLocation ? (
+          {checkingLocation ? (
+            <View style={styles.locationState}>
+              <ActivityIndicator color={theme.colors.primary} size="large" />
+              <AppText color={theme.colors.textMuted} style={styles.locationStateText}>
+                Checking labs near you...
+              </AppText>
+            </View>
+          ) : unserviceableLocation ? (
             <View
               style={[
                 styles.unserviceableState,
@@ -496,41 +560,25 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                 />
                 <AppText color="#FFA6B2" style={styles.eyebrow} weight="800">
                   —{' '}
-                  {showGlobalStoreHero
-                    ? 'GLOBAL HEALTH STORE'
-                    : nearbyLabsLabel.toUpperCase()}
+                  {nearbyLabsLabel.toUpperCase()}
                 </AppText>
                 <AppText color="#FFFFFF" style={styles.heroTitle} weight="500">
-                  {showGlobalStoreHero
-                    ? `Wellbeing that goes\n`
-                    : 'Compare first. '}
+                  {'Compare first. '}
                   <AppText
                     color="#FFA6B2"
                     style={styles.heroTitle}
                     weight="500"
                   >
-                    {showGlobalStoreHero
-                      ? 'where you do.'
-                      : `Book\nwith confidence.`}
+                    {`Book\nwith confidence.`}
                   </AppText>
                 </AppText>
                 <AppText color="#D7E0E8" style={styles.heroBody}>
-                  {showGlobalStoreHero
-                    ? 'Specialised products delivered across India.'
-                    : 'See accreditation, report time and the complete price.'}
+                  See accreditation, report time and the complete price.
                 </AppText>
                 <Pressable
-                  accessibilityLabel={
-                    showGlobalStoreHero
-                      ? 'Explore the Global Health Store collection'
-                      : 'Find labs'
-                  }
+                  accessibilityLabel="Find labs"
                   accessibilityRole="button"
-                  onPress={() =>
-                    navigation.navigate(
-                      showGlobalStoreHero ? 'GlobalStore' : 'Labs',
-                    )
-                  }
+                  onPress={() => navigation.navigate('Labs')}
                   style={[
                     styles.heroButton,
                     { backgroundColor: theme.colors.primary },
@@ -541,7 +589,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                     style={styles.heroButtonText}
                     weight="700"
                   >
-                    {showGlobalStoreHero ? 'Explore collection' : 'Find labs'}
+                    Find labs
                   </AppText>
                   <ArrowRight color="#FFFFFF" size={14} />
                 </Pressable>

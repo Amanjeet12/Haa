@@ -4,6 +4,7 @@ import { ApiError } from '../api/client';
 import { Customer, verifyLoginOtp } from '../api/auth';
 import { storageKeys } from '../config/app';
 import { readJson, removeStoredValue, writeJson } from '../storage/storage';
+import { trackAppEvent } from '../services/analytics';
 
 export type AuthSession = {
   customer: Customer;
@@ -104,6 +105,7 @@ export const signIn = createAsyncThunk<
 export const signOut = createAsyncThunk('auth/signOut', async () => {
   try {
     await removeStoredValue(storageKeys.authSession);
+    trackAppEvent('logout_completed');
   } catch (error) {
     if (__DEV__) console.warn('[Auth storage] Could not clear session', error);
   }

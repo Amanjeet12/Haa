@@ -1,7 +1,7 @@
-import React, { PropsWithChildren } from 'react';
+import React, { PropsWithChildren, useEffect, useRef } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleProp,
   StyleSheet,
@@ -18,13 +18,24 @@ import {
 
 type AuthScaffoldProps = PropsWithChildren<{
   contentContainerStyle?: StyleProp<ViewStyle>;
+  preserveContentPosition?: boolean;
 }>;
 
 export function AuthScaffold({
   children,
   contentContainerStyle,
+  preserveContentPosition = false,
 }: AuthScaffoldProps) {
   const { theme } = useAppTheme();
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    if (!preserveContentPosition) return;
+    const subscription = Keyboard.addListener('keyboardDidShow', () => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => subscription.remove();
+  }, [preserveContentPosition]);
 
   return (
     <LinearGradient
@@ -36,12 +47,14 @@ export function AuthScaffold({
     >
       <SafeAreaView style={styles.safeArea}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.safeArea}
         >
           <ScrollView
+            ref={scrollRef}
             bounces={false}
             keyboardShouldPersistTaps="handled"
+            scrollsChildToFocus={!preserveContentPosition}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.content, contentContainerStyle]}
           >

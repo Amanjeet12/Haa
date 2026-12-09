@@ -1,5 +1,9 @@
 /* global jest */
 
+jest.mock('@react-native-firebase/analytics', () => ({
+  getAnalytics: () => ({ logEvent: jest.fn().mockResolvedValue(undefined) }),
+}));
+
 jest.mock('react-native-toast-message', () => {
   return {
     __esModule: true,

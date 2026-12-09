@@ -4,6 +4,7 @@ import { store } from '../store';
 import type { AppDispatch } from '../store';
 import { setSelectedZone } from '../store/zonesSlice';
 import { getAddressForCoordinates, SelectedPlace } from './places';
+import { trackAppEvent } from './analytics';
 
 export function locationName(place: SelectedPlace): string {
   const validName = (value?: string) =>
@@ -93,5 +94,8 @@ export async function selectLocation(
       },
     ),
   );
+  if (zone) {
+    trackAppEvent('location_selected', { zone_id: String(zone.zone_id) });
+  }
   return selected;
 }

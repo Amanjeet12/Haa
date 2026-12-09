@@ -26,6 +26,7 @@ import {
 } from '../store/cartSlice';
 import { useAppTheme } from '../theme';
 import { HomeStackParamList } from '../types/navigation';
+import { trackAppEvent } from '../services/analytics';
 
 type Props = NativeStackScreenProps<HomeStackParamList, 'AddPatientTests'>;
 
@@ -126,6 +127,11 @@ export function AddPatientTestsScreen({ navigation, route }: Props) {
         test,
       }),
     );
+    trackAppEvent('test_added_to_cart', {
+      lab_id: String(test.lab_id),
+      test_id: String(test.test_id),
+      lab_test_id: String(test.lab_test_id),
+    });
   };
 
   const patientCount = cart.items.filter(item =>

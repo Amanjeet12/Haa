@@ -36,6 +36,7 @@ import { AppText } from '../components';
 import { useAppSelector } from '../store';
 import { useAppTheme } from '../theme';
 import { RootStackParamList } from '../types/navigation';
+import { trackAppEvent } from '../services/analytics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SupportCreate'>;
 const types = [
@@ -166,6 +167,7 @@ export function SupportCreateScreen({ navigation, route }: Props) {
           ? { remoteUrl, type: photo?.type, fileName: photo?.fileName }
           : null,
       });
+      trackAppEvent('support_request_created');
       await clearUploadedActivityLog(snapshot).catch(() => false);
       navigation.goBack();
     } catch (submitError) {
