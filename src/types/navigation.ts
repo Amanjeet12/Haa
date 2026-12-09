@@ -15,6 +15,7 @@ export type RootStackParamList = {
   };
   Settings: undefined;
   BookingDetails: { booking: import('../api/bookings').CustomerBooking };
+  PastBookings: undefined;
   AppearancePreferences: undefined;
   FamilyMemberForm:
     | { member?: import('../api/familyMembers').FamilyMember }

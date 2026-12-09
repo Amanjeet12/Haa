@@ -172,7 +172,13 @@ export type CustomerBooking = {
   booking_order_id: number;
   booking_no: string;
   booking_date: string;
-  collection_address: CollectionAddress;
+  collection_address: Partial<CollectionAddress> & {
+    addressLine1?: string | null;
+    addressLine2?: string | null;
+    state?: string | null;
+    country?: string | null;
+    pincode?: string | number | null;
+  };
   total_normal_amount: string;
   total_final_amount: string;
   payment_method: string;
@@ -184,7 +190,8 @@ export type CustomerBooking = {
   cancellation_charge_amount?: string | number | null;
   refund_amount?: string | number | null;
   refund_status?: string | null;
-  customer_otp: string;
+  customer_otp: string | null;
+  collection_otp?: string | null;
   lab: {
     lab_id: number;
     lab_name: string;
@@ -389,12 +396,14 @@ type CustomerBookingsResponse = {
   success: number | string;
   msg: string;
   data: CustomerBooking[];
+  meta?: { total: number; start: number; end: number; limit: number; hasMore: boolean };
 };
 
-export async function getCustomerBookings(
+export async function getCustomerBookingsPage(
   token: string,
   bookingStatus?: string,
   familyMemberId?: number,
+  pagination?: { start: number; end: number },
 ) {
   const params = [
     ...(bookingStatus
@@ -403,6 +412,7 @@ export async function getCustomerBookings(
     ...(familyMemberId !== undefined
       ? [`family_member_id=${encodeURIComponent(familyMemberId)}`]
       : []),
+    ...(pagination ? [`start=${pagination.start}`, `end=${pagination.end}`] : []),
   ];
   const query = params.length ? `?${params.join('&')}` : '';
   const response = await apiRequest<CustomerBookingsResponse>(
@@ -412,6 +422,15 @@ export async function getCustomerBookings(
   if (Number(response.success) !== 1 || !Array.isArray(response.data)) {
     throw new Error(response.msg || 'Unable to fetch bookings.');
   }
+  return response;
+}
+
+export async function getCustomerBookings(
+  token: string,
+  bookingStatus?: string,
+  familyMemberId?: number,
+) {
+  const response = await getCustomerBookingsPage(token, bookingStatus, familyMemberId);
   return response.data;
 }
 

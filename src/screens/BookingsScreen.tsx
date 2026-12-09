@@ -3,10 +3,11 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NavigationProp } from '@react-navigation/native';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
 import Clock3 from 'lucide-react-native/icons/clock-3';
 import FileText from 'lucide-react-native/icons/file-text';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -24,7 +25,7 @@ import {
   bookingCancellationStatus,
   cancellationStatusLabel,
   CustomerBooking,
-  getCustomerBookings,
+  getCustomerBookingsPage,
   isPastBooking,
 } from '../api/bookings';
 import { AppText, BottomTabHeader } from '../components';
@@ -85,6 +86,13 @@ export function BookingsScreen() {
   const token = useAppSelector(state => state.auth.session?.token);
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
+  const nextStart = useRef(0);
+  const loadingPage = useRef(false);
+  const requestGeneration = useRef(0);
+  const knownIds = useRef(new Set<number>());
   const [error, setError] = useState<string | null>(null);
   const [cancellationBooking, setCancellationBooking] =
     useState<CustomerBooking | null>(null);
@@ -92,23 +100,70 @@ export function BookingsScreen() {
     useState<CustomerBooking | null>(null);
   const [requestedIds, setRequestedIds] = useState<number[]>([]);
 
-  console.log('token', token);
   const loadBookings = useCallback(async () => {
     if (!token) return;
+    const generation = ++requestGeneration.current;
+    loadingPage.current = false;
+    setLoadingMore(false);
+    setMoreError(false);
     setLoading(true);
     setError(null);
     try {
-      setBookings(await getCustomerBookings(token));
+      const page = await getCustomerBookingsPage(token, undefined, undefined, { start: 0, end: 3 });
+      if (generation !== requestGeneration.current) return;
+      setBookings(page.data);
+      knownIds.current = new Set(page.data.map(item => item.booking_order_id));
+      nextStart.current = (page.meta?.end ?? (page.data.length - 1)) + 1;
+      setHasMore(page.meta?.hasMore ?? false);
     } catch (loadError) {
+      if (generation !== requestGeneration.current) return;
       setError(
         loadError instanceof Error
           ? loadError.message
           : 'Unable to load bookings.',
       );
     } finally {
-      setLoading(false);
+      if (generation === requestGeneration.current) setLoading(false);
     }
   }, [token]);
+
+  const loadMore = useCallback(async () => {
+    if (!token || loading || loadingPage.current || !hasMore) return;
+    loadingPage.current = true;
+    setLoadingMore(true);
+    setMoreError(false);
+    const generation = requestGeneration.current;
+    try {
+      let continuePaging = true;
+      while (continuePaging) {
+        const start = nextStart.current;
+        const page = await getCustomerBookingsPage(token, undefined, undefined, { start, end: start + 3 });
+        if (generation !== requestGeneration.current) return;
+        if (page.meta?.hasMore && page.meta.end < start) {
+          throw new Error('The booking page did not advance.');
+        }
+        const newItems = page.data.filter(item => !knownIds.current.has(item.booking_order_id));
+        newItems.forEach(item => knownIds.current.add(item.booking_order_id));
+        setBookings(current => [...current, ...newItems]);
+        nextStart.current = (page.meta?.end ?? (start + page.data.length - 1)) + 1;
+        setHasMore(Boolean(page.meta?.hasMore));
+        continuePaging = Boolean(page.meta?.hasMore);
+      }
+    } catch {
+      if (generation === requestGeneration.current) setMoreError(true);
+    } finally {
+      if (generation === requestGeneration.current) {
+        loadingPage.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [hasMore, loading, token]);
+
+  useEffect(() => {
+    if (!error && !moreError && !loadingMore) {
+      loadMore();
+    }
+  }, [error, moreError, loadingMore, loadMore]);
 
   useFocusEffect(
     useCallback(() => {
@@ -117,7 +172,6 @@ export function BookingsScreen() {
   );
 
   const activeBookings = bookings.filter(booking => !isPastBooking(booking));
-  const pastBookings = bookings.filter(isPastBooking);
 
   return (
     <LinearGradient
@@ -223,7 +277,7 @@ export function BookingsScreen() {
                 </AppText>
               </Pressable>
             </View>
-          ) : !bookings.length ? (
+          ) : !activeBookings.length ? (
             <View
               style={[
                 styles.stateCard,
@@ -235,10 +289,10 @@ export function BookingsScreen() {
             >
               <CalendarDays color={theme.colors.primary} size={28} />
               <AppText style={styles.stateTitle} weight="800">
-                No bookings yet
+                {hasMore ? 'No current bookings on this page' : 'No current bookings'}
               </AppText>
               <AppText color={theme.colors.textMuted} style={styles.stateText}>
-                Your upcoming lab collections will appear here.
+                {hasMore ? 'Checking the remaining bookings.' : 'Your upcoming lab collections will appear here.'}
               </AppText>
             </View>
           ) : (
@@ -255,16 +309,20 @@ export function BookingsScreen() {
                   requestedIds={requestedIds}
                 />
               )}
-              {!!pastBookings.length && (
-                <BookingSection
-                  title="Past bookings"
-                  bookings={pastBookings}
-                  onView={booking =>
-                    navigation.navigate('BookingDetails', { booking })
-                  }
-                />
-              )}
             </>
+          )}
+          {loadingMore && <ActivityIndicator color={theme.colors.primary} />}
+          {hasMore && moreError && !loadingMore && (
+            <Pressable onPress={loadMore} accessibilityRole="button" style={styles.loadMore}>
+              <AppText color={theme.colors.primary} weight="700">Retry loading bookings</AppText>
+            </Pressable>
+          )}
+          {token && !error && (
+            <Pressable accessibilityRole="button" onPress={() => navigation.navigate('PastBookings')}
+              style={[styles.historyButton, { backgroundColor: theme.colors.primary }]}>
+              <AppText color={theme.colors.onPrimary} style={styles.historyButtonText} weight="700">Checkout your past booking</AppText>
+              <ArrowRight color={theme.colors.onPrimary} size={18} style={styles.historyArrow} />
+            </Pressable>
           )}
         </ScrollView>
         {token && (
@@ -314,7 +372,7 @@ function BookingSection({
           {title}
         </AppText>
         <AppText color={theme.colors.textMuted} style={styles.count}>
-          {bookings.length} total
+          {bookings.length} current
         </AppText>
       </View>
       {bookings.map(booking => (
@@ -333,7 +391,7 @@ function BookingSection({
   );
 }
 
-function BookingCard({
+export function BookingCard({
   booking,
   onView,
   onCancel,
@@ -776,4 +834,8 @@ const styles = StyleSheet.create({
   },
   buttonText: { fontSize: 10, lineHeight: 13 },
   loading: { paddingVertical: 60 },
+  historyButton: { marginTop: 20, height: 50, borderRadius: 16, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  historyButtonText: { fontSize: 13, lineHeight: 18 },
+  historyArrow: { position: 'absolute', right: 16 },
+  loadMore: { paddingVertical: 14, alignItems: 'center' },
 });

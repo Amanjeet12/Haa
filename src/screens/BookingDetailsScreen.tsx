@@ -95,6 +95,17 @@ export function BookingDetailsScreen({ navigation, route }: Props) {
     ? '#FDEBEC'
     : '#E8F8F2';
   const slot = booking.members[0]?.tests[0]?.slot;
+  const collectionAddress = booking.collection_address;
+  const addressTitle = [collectionAddress?.name, collectionAddress?.type]
+    .filter(Boolean)
+    .join(' · ');
+  const addressText = collectionAddress?.address || [
+    collectionAddress?.addressLine1,
+    collectionAddress?.addressLine2,
+    collectionAddress?.city,
+    collectionAddress?.state,
+    collectionAddress?.pincode,
+  ].filter(Boolean).join(', ');
   const [downloadingMemberId, setDownloadingMemberId] = React.useState<
     number | null
   >(null);
@@ -307,7 +318,7 @@ export function BookingDetailsScreen({ navigation, route }: Props) {
               </AppText>
             </View>
             <AppText color={theme.colors.text} style={styles.otp} weight="800">
-              {booking.customer_otp}
+              {booking.collection_otp || booking.customer_otp || 'Not available'}
             </AppText>
           </View>
 
@@ -332,16 +343,15 @@ export function BookingDetailsScreen({ navigation, route }: Props) {
             title="Collection address"
             icon={<MapPin color={theme.colors.primary} size={17} />}
           >
-            <AppText style={styles.addressName} weight="700">
-              {booking.collection_address.name} ·{' '}
-              {booking.collection_address.type}
-            </AppText>
+            {addressTitle ? <AppText style={styles.addressName} weight="700">
+              {addressTitle}
+            </AppText> : null}
             <AppText color={theme.colors.textMuted} style={styles.addressText}>
-              {booking.collection_address.address}
+              {addressText || 'Address not available'}
             </AppText>
-            <AppText color={theme.colors.textMuted} style={styles.addressText}>
-              {booking.collection_address.phone}
-            </AppText>
+            {collectionAddress?.phone ? <AppText color={theme.colors.textMuted} style={styles.addressText}>
+              {collectionAddress.phone}
+            </AppText> : null}
           </DetailCard>
 
           <DetailCard

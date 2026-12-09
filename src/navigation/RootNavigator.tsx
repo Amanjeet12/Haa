@@ -20,6 +20,7 @@ import { restoreSession } from '../store/authSlice';
 import { useAppDispatch, useAppSelector } from '../store';
 import { MainTabs } from './MainTabs';
 import { BookingDetailsScreen } from '../screens/BookingDetailsScreen';
+import { PastBookingsScreen } from '../screens/PastBookingsScreen';
 import { AppearancePreferencesScreen } from '../screens/AppearancePreferencesScreen';
 import { FamilyMemberFormScreen } from '../screens/FamilyMemberFormScreen';
 import { AddressesScreen } from '../screens/AddressesScreen';
@@ -147,6 +148,7 @@ export function RootNavigator() {
               component={BookingDetailsScreen}
               options={{ headerShown: false }}
             />
+            <Stack.Screen name="PastBookings" component={PastBookingsScreen} options={{ headerShown: false }} />
             <Stack.Screen
               name="OrderStatus"
               component={OrderStatusScreen}
