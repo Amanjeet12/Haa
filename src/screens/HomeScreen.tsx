@@ -1086,7 +1086,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
                       color={theme.colors.textMuted}
                       style={styles.locationDetail}
                     >
-                      PIN: {place.pincode} ? {place.latitude}, {place.longitude}
+                      PIN: {place.pincode}
                     </AppText>
                   </View>
                   <ChevronRight color={theme.colors.textMuted} size={18} />

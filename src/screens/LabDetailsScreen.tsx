@@ -56,6 +56,7 @@ export function LabDetailsScreen({ navigation, route }: Props) {
     trackAppEvent('lab_opened', { lab_id: String(lab.id) });
   }, [lab.id]);
   const listRef = useRef<FlatList<LabTestItem>>(null);
+  const firstRequestRef = useRef(0);
   const hasAutoScrolledRef = useRef(false);
   const triedAlternateTypeRef = useRef(false);
   const scrollRetryRef = useRef(0);
@@ -81,14 +82,17 @@ export function LabDetailsScreen({ navigation, route }: Props) {
   >(null);
 
   const loadFirst = useCallback(async () => {
+    const requestId = ++firstRequestRef.current;
     setLoading(true);
     setError(null);
     try {
       const response = await getLabTests(Number(lab.id), type);
+      if (requestId !== firstRequestRef.current) return;
       setItems(response.data);
       setMeta(response.meta);
       setTotals(current => ({ ...current, [type]: response.meta.total }));
     } catch (nextError) {
+      if (requestId !== firstRequestRef.current) return;
       setItems([]);
       setError(
         nextError instanceof Error
@@ -96,8 +100,10 @@ export function LabDetailsScreen({ navigation, route }: Props) {
           : 'Unable to load tests.',
       );
     } finally {
-      setLoadedType(type);
-      setLoading(false);
+      if (requestId === firstRequestRef.current) {
+        setLoadedType(type);
+        setLoading(false);
+      }
     }
   }, [lab.id, type]);
 
@@ -373,14 +379,12 @@ export function LabDetailsScreen({ navigation, route }: Props) {
                 Book one standalone diagnostic test, or choose a broader health
                 package containing multiple tests.
               </AppText>
-              {!loading && loadedType === type && !(type === 'individual_test' && totals.individual_test === 0) && (
-                <TestTypeTabs
-                  value={type}
-                  individualCount={totals.individual_test}
-                  packageCount={totals.health_package}
-                  onChange={setType}
-                />
-              )}
+              <TestTypeTabs
+                value={type}
+                individualCount={totals.individual_test}
+                packageCount={totals.health_package}
+                onChange={setType}
+              />
               <View
                 style={[
                   styles.search,

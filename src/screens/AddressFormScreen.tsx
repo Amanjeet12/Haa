@@ -143,6 +143,14 @@ export function AddressFormScreen({ navigation, route }: Props) {
         suggestion.placeId,
         sessionTokenRef.current,
       );
+      if (__DEV__) {
+        console.log('[AddressForm] Place details fields', {
+          hasAddress: !!place.address?.trim(),
+          hasCity: !!place.city?.trim(),
+          hasState: !!place.state?.trim(),
+          hasPincode: !!place.pincode?.trim(),
+        });
+      }
       const next = { latitude: place.latitude, longitude: place.longitude };
       setCoordinate(next);
       setAddress(place.address);
@@ -193,13 +201,17 @@ export function AddressFormScreen({ navigation, route }: Props) {
 
   const save = async () => {
     if (!token) return;
-    if (
-      !address.trim() ||
-      !city.trim() ||
-      !state.trim() ||
-      !pincode.trim() ||
-      !coordinate
-    ) {
+    const missingFields = [
+      !address.trim() && 'address',
+      !city.trim() && 'city',
+      !state.trim() && 'state',
+      !pincode.trim() && 'pincode',
+      !coordinate && 'map location',
+    ].filter(Boolean);
+    if (missingFields.length || !coordinate) {
+      if (__DEV__) {
+        console.log('[AddressForm] Save validation failed', { missingFields });
+      }
       setError(
         'Enter the address, city, state and pincode, then choose its location on the map.',
       );

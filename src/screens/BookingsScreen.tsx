@@ -413,10 +413,6 @@ export function BookingCard({
     bookingCancellationStatus(booking) ??
     (cancellationRequested ? 'requested' : null);
   const cancellationLabel = cancellationStatusLabel(cancellationStatus);
-  const canManageBooking =
-    !cancellationRequested &&
-    canRescheduleBooking(booking) &&
-    Boolean(onCancel);
   const statusColor = cancellationLabel
     ? cancellationStatus === 'rejected'
       ? theme.colors.danger
@@ -607,53 +603,58 @@ export function BookingCard({
         </AppText>
       </View>
       <View style={styles.actions}>
-        {onCancel &&
-          !cancellationRequested &&
-          canRequestBookingCancellation(booking) && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onCancel}
-              style={[
-                styles.cancelButton,
-                styles.manageButton,
-                { borderColor: theme.colors.border },
-              ]}
-            >
-              <AppText
-                color={theme.colors.text}
-                style={styles.buttonText}
-                weight="800"
+        {!cancellationRequested &&
+          ((onCancel && canRequestBookingCancellation(booking)) ||
+            (onReschedule && canRescheduleBooking(booking))) && (
+          <View style={styles.manageActions}>
+          {onCancel &&
+            !cancellationRequested &&
+            canRequestBookingCancellation(booking) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onCancel}
+                style={[
+                  styles.cancelButton,
+                  styles.manageButton,
+                  { borderColor: theme.colors.border },
+                ]}
               >
-                Cancel
-              </AppText>
-            </Pressable>
-          )}
-        {onReschedule &&
-          !cancellationRequested &&
-          canRescheduleBooking(booking) && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onReschedule}
-              style={[
-                styles.cancelButton,
-                styles.manageButton,
-                { borderColor: theme.colors.border },
-              ]}
-            >
-              <AppText
-                color={theme.colors.text}
-                style={styles.buttonText}
-                weight="800"
+                <AppText
+                  color={theme.colors.text}
+                  style={styles.buttonText}
+                  weight="800"
+                >
+                  Cancel
+                </AppText>
+              </Pressable>
+            )}
+          {onReschedule &&
+            !cancellationRequested &&
+            canRescheduleBooking(booking) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onReschedule}
+                style={[
+                  styles.cancelButton,
+                  styles.manageButton,
+                  { borderColor: theme.colors.border },
+                ]}
               >
-                Reschedule
-              </AppText>
-            </Pressable>
-          )}
+                <AppText
+                  color={theme.colors.text}
+                  style={styles.buttonText}
+                  weight="800"
+                >
+                  Reschedule
+                </AppText>
+              </Pressable>
+            )}
+          </View>
+        )}
         <Pressable
           onPress={onView}
           style={[
             styles.viewButton,
-            canManageBooking && styles.viewButtonFull,
             { backgroundColor: theme.colors.primary },
           ]}
         >
@@ -791,8 +792,9 @@ const styles = StyleSheet.create({
   reportTitle: { fontSize: 11, lineHeight: 14 },
   reportMeta: { marginTop: 2, fontSize: 8, lineHeight: 10 },
   paid: { fontSize: 9, lineHeight: 12 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  manageButton: { flexBasis: '45%' },
+  actions: { gap: 8, marginTop: 10 },
+  manageActions: { flexDirection: 'row', gap: 8 },
+  manageButton: { flexBasis: 0 },
   cancelButton: {
     flex: 1,
     minHeight: 38,
@@ -802,13 +804,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   viewButton: {
-    flex: 1.25,
     minHeight: 38,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  viewButtonFull: { flexBasis: '100%' },
   viewArrow: {
     position: 'absolute',
     right: 14,
